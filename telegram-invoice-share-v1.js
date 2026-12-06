@@ -10,6 +10,7 @@
   const SESSION_KEY='BB_SUPABASE_DEV_SESSION_V1';
   const SEND_URL=SUPABASE_URL+'/functions/v1/bb-telegram-invoice-send';
 
+  const ARCHIVE_URL=SUPABASE_URL+'/functions/v1/bb-invoice-png-archive';
   let session=null;
 
   function clean(value){
@@ -242,10 +243,48 @@
     });
   }
 
+  async function archiveRequest(invoiceId,metadata,action,image,revision,retry=true){
+    await ensureSession();
+    const form=new FormData();
+    form.append('invoice_id',invoiceId);form.append('source','generator');form.append('action',action);
+    form.append('metadata',JSON.stringify(metadata));
+    if(revision)form.append('revision',revision);
+    if(image)form.append('image',image,'invoice.png');
+    const response=await fetch(ARCHIVE_URL,{method:'POST',headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+session.access_token},body:form,signal:AbortSignal.timeout(20000)});
+    if(response.status===401&&retry){await refreshSession();return archiveRequest(invoiceId,metadata,action,image,revision,false);}
+    return parse(response);
+  }
+  // Capture the approved browser template, not a separate server design.
+  async function archiveSavedImage(invoiceId,payload,image){
+    const metadata={invoiceNo:payload.invoiceNo,invoiceDate:payload.invoiceDate,customer:payload.customer,currency:payload.currency,grandTotal:payload.grandTotal,amountPaid:payload.amountPaid,outstanding:payload.outstanding};
+    const prepared=await archiveRequest(invoiceId,metadata,'prepare');
+    if(!prepared?.revision)throw Error('Archive revision unavailable');
+    await archiveRequest(invoiceId,metadata,'archive',image,prepared.revision);
+  }
+  function captureSavedForm(payload){
+    if(typeof window.createInvoiceImage!=='function'||typeof window.getFinalInvoiceState!=='function')throw Error('Invoice capture unavailable');
+    const state=window.getFinalInvoiceState();
+    const sameMoney=(a,b)=>Number.isFinite(Number(a))&&Number.isFinite(Number(b))&&Math.abs(Number(a)-Number(b))<=0.0001;
+    if(clean(state.invoiceNo)!==clean(payload.invoiceNo)||clean(state.customer)!==clean(payload.customer)||
+       clean(document.getElementById('invoiceDate')?.value)!==clean(payload.invoiceDate)||
+       clean(state.currency)!==clean(payload.currency)||!sameMoney(state.grandTotal,payload.grandTotal)||
+       !sameMoney(state.amountPaid,payload.amountPaid)||!sameMoney(state.outstanding,payload.outstanding)||
+       !Array.isArray(state.items)||!Array.isArray(payload.items)||state.items.length!==payload.items.length||
+       !state.items.every((x,j)=>clean(x.productName||x.name)===clean(payload.items[j].productName)&&sameMoney(x.qty,payload.items[j].qty)&&sameMoney(x.price,payload.items[j].unitPrice)&&sameMoney(x.total,payload.items[j].amount))){
+      throw Error('Saved invoice form changed before capture');
+    }
+    return window.createInvoiceImage();
+  }
   async function afterComplete(payload,saveResult){
     const invoiceId=clean(saveResult?.invoiceId||payload?.invoiceId);
     if(!invoiceId)return;
-
+    // Capture synchronously before the legacy desktop clear/focus changes the form.
+    let image=null;
+    try{
+      image=await captureSavedForm(payload);
+      if(!(image instanceof Blob)||image.type!=='image/png'||!image.size)throw Error('Invalid invoice PNG');
+      await archiveSavedImage(invoiceId,payload,image);
+    }catch(error){console.warn('Invoice PNG archive unavailable:',error?.message||'capture failed');}
     let eligibility;
     try{
       eligibility=await requestJson({
@@ -265,10 +304,7 @@
     showSending(eligibility);
 
     try{
-      if(typeof window.createInvoiceImage!=='function'){
-        throw new Error('Invoice image generator is unavailable.');
-      }
-      const image=await window.createInvoiceImage();
+      if(!image)throw new Error('Saved invoice picture unavailable. Reopen the saved invoice in Invoice History.');
       const result=await sendImage(invoiceId,image);
 
       await showResult(

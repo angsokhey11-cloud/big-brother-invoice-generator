@@ -58,27 +58,76 @@
     return data;
   }
 
+  // Coalesce refreshes in this view and coordinate same-origin dashboard/modules.
+  let bbAuthRefresh = null;
+  let bbRefreshCooldownUntil = 0;
+  const BB_REFRESH_LOCK = 'BB_SUPABASE_DEV_SESSION_REFRESH_V1';
+  const BB_REFRESH_COOLDOWN = 'BB_SUPABASE_DEV_SESSION_REFRESH_COOLDOWN_V1';
+
+  function bbAuthRateError() {
+    const error = new Error('Sign-in refresh temporarily rate-limited. Reopen Invoice Generator after a short pause.');
+    error.httpStatus = 429;
+    return error;
+  }
+
   async function bbRefreshSession() {
-    const current = bbReadSession();
-    if (!current?.refresh_token) {
-      throw new Error('Please sign in to BIG BROTHER first from the Clients Editor.');
-    }
-
-    const response = await fetch(
-      BB_SUPABASE_URL + '/auth/v1/token?grant_type=refresh_token',
-      {
-        method: 'POST',
-        headers: {
-          apikey: BB_SUPABASE_KEY,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ refresh_token: current.refresh_token })
+    if (bbAuthRefresh) return bbAuthRefresh;
+    const requested = bbReadSession();
+    const rotate = async () => {
+      const current = bbReadSession();
+      if (!current?.refresh_token || !requested?.refresh_token ||
+          current.user?.id !== requested.user?.id) {
+        throw new Error('Please sign in to BIG BROTHER again.');
       }
-    );
-
-    const next = await bbParseResponse(response);
-    bbSaveSession(next);
-    return next;
+      if (Number(current.expires_at || 0) > Math.floor(Date.now() / 1000) + 30) {
+        bbSession = current;
+        return current;
+      }
+      let sharedUntil = 0;
+      try { sharedUntil = Number(localStorage.getItem(BB_REFRESH_COOLDOWN)) || 0; } catch (_) {}
+      if (Date.now() < Math.max(bbRefreshCooldownUntil, sharedUntil)) throw bbAuthRateError();
+      const response = await fetch(
+        BB_SUPABASE_URL + '/auth/v1/token?grant_type=refresh_token',
+        {
+          method: 'POST',
+          headers: { apikey: BB_SUPABASE_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: current.refresh_token }),
+          cache: 'no-store'
+        }
+      );
+      if (response.status === 429) {
+        const header = response.headers.get('Retry-After');
+        const seconds = header && Number.isFinite(Number(header)) ? Number(header) * 1000 : 0;
+        const dateDelay = header ? Date.parse(header) - Date.now() : 0;
+        bbRefreshCooldownUntil = Date.now() + Math.max(30000, seconds, dateDelay || 0);
+        try { localStorage.setItem(BB_REFRESH_COOLDOWN, String(bbRefreshCooldownUntil)); } catch (_) {}
+      }
+      const newest = bbReadSession();
+      if (!newest?.access_token || newest.user?.id !== current.user?.id) {
+        throw new Error('Sign-in session changed. Reopen Invoice Generator.');
+      }
+      if (newest.refresh_token !== current.refresh_token) {
+        if (Number(newest.expires_at || 0) > Math.floor(Date.now() / 1000) + 30) {
+          bbSession = newest;
+          return newest;
+        }
+        throw new Error('Sign-in session changed. Reopen Invoice Generator.');
+      }
+      if (response.status === 429) throw bbAuthRateError();
+      const next = await bbParseResponse(response);
+      const latest = bbReadSession();
+      if (!latest || latest.refresh_token !== current.refresh_token) {
+        throw new Error('Sign-in session changed. Reopen Invoice Generator.');
+      }
+      bbSaveSession(next);
+      bbRefreshCooldownUntil = 0;
+      try { localStorage.removeItem(BB_REFRESH_COOLDOWN); } catch (_) {}
+      return next;
+    };
+    bbAuthRefresh = Promise.resolve().then(() => navigator.locks?.request
+      ? navigator.locks.request(BB_REFRESH_LOCK, rotate)
+      : rotate());
+    try { return await bbAuthRefresh; } finally { bbAuthRefresh = null; }
   }
 
   async function bbEnsureSession() {

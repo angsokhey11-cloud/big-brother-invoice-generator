@@ -5,7 +5,7 @@
 (function(){
 'use strict';
 
-const BUILD='20261011-invoice-range5';
+const BUILD='20261210-exact-skip1';
 const STORAGE_KEY='BB_DESKTOP_INVOICE_RANGE_V1';
 const $=id=>document.getElementById(id);
 
@@ -14,7 +14,7 @@ function cleanDigits(v){return String(v??'').replace(/\D/g,'')}
 function read(){
   try{
     const v=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null');
-    return v&&typeof v==='object'?v:{start:'',end:'',skip:''};
+    return v&&typeof v==='object'?migrateSaved(v):{start:'',end:'',skip:'',skipMode:'exact'};
   }catch(_){return {start:'',end:'',skip:''}}
 }
 function save(){
@@ -22,7 +22,8 @@ function save(){
     localStorage.setItem(STORAGE_KEY,JSON.stringify({
       start:$('bbInvoiceRangeStart')?.value||'',
       end:$('bbInvoiceRangeEnd')?.value||'',
-      skip:$('bbInvoiceRangeSkip')?.value||''
+      skip:$('bbInvoiceRangeSkip')?.value||'',
+      skipMode:'exact'
     }));
   }catch(_){}
 }
@@ -34,37 +35,55 @@ function bounds(){
   return {start,end};
 }
 
+function tokens(raw){
+  return String(raw??'').split(/[\s,;]+/).map(v=>v.trim()).filter(Boolean);
+}
+
 function resolveSkipToken(raw,b){
   const text=String(raw??'').trim();
   if(!/^\d+$/.test(text))return null;
   const n=Number(text);
-  if(!Number.isSafeInteger(n)||n<=0)return null;
-  // Full invoice number entered: skip that exact invoice.
-  if(n>=b.start&&n<=b.end)return n;
-  // Short numbers are 1-based positions within this paper book range.
-  // Example: 3951–3993 with 2,7,22,32 => 3952,3957,3972,3982.
-  const relative=b.start+n-1;
-  return relative<=b.end?relative:null;
+  return Number.isSafeInteger(n)&&n>=b.start&&n<=b.end?n:null;
 }
 
-function skippedSet(b){
-  const set=new Set();
-  String($('bbInvoiceRangeSkip')?.value||'')
-    .split(/[\s,;]+/)
-    .map(v=>v.trim())
-    .filter(Boolean)
-    .forEach(token=>{
-      const n=resolveSkipToken(token,b);
-      if(n!=null)set.add(n);
-    });
-  return set;
+// V1 stored both full invoice numbers and 1-based positions under the
+// same key. Convert once using the OLD saved bounds, never a newly typed
+// range. Exact numbers take precedence, as they did in the original V1.
+function migrateSaved(v){
+  if(v.skipMode==='exact')return v;
+  const start=Number(cleanDigits(v.start)),end=Number(cleanDigits(v.end));
+  const valid=Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>0&&end>=start;
+  const skip=tokens(v.skip).map(token=>{
+    if(!valid||!/^\d+$/.test(token))return token;
+    const n=Number(token);
+    if(!Number.isSafeInteger(n)||n<=0)return token;
+    if(n>=start&&n<=end)return String(n);
+    if(n<=end-start+1)return String(start+n-1);
+    return token;
+  });
+  return {...v,skip:[...new Set(skip)].join(', '),skipMode:'exact'};
 }
+
+function skipDetails(b){
+  const set=new Set(),invalid=[];
+  for(const token of tokens($('bbInvoiceRangeSkip')?.value)){
+    const n=resolveSkipToken(token,b);
+    if(n==null)invalid.push(token);
+    else set.add(n);
+  }
+  return {set,invalid};
+}
+
+function skippedSet(b){return skipDetails(b).set;}
 
 function updateSummary(){
   const out=$('bbInvoiceRangeResult');
   if(!out)return;
   const b=bounds();
+  const skipInput=$('bbInvoiceRangeSkip');
   if(!b){
+    skipInput?.removeAttribute('aria-invalid');
+    if(skipInput)skipInput.title='Enter actual invoice numbers separated by commas.';
     out.value='Set range';
     out.title='Enter Start Invoice and End Invoice';
     save();
@@ -86,11 +105,16 @@ function updateSummary(){
     }
     return;
   }
-  const skips=skippedSet(b);
+  const {set:skips,invalid}=skipDetails(b);
+  if(skipInput){
+    if(invalid.length)skipInput.setAttribute('aria-invalid','true');
+    else skipInput.removeAttribute('aria-invalid');
+    skipInput.title=invalid.length?'Invalid or outside range: '+invalid.join(', ')+' · Enter actual invoice numbers '+b.start+'–'+b.end:'Enter actual invoice numbers separated by commas.';
+  }
   const total=b.end-b.start+1;
   const usable=Math.max(0,total-skips.size);
-  out.value=total+' total · '+skips.size+' skip · '+usable+' usable';
-  out.title=b.start+'–'+b.end+' · '+usable+' usable invoice'+(usable===1?'':'s');
+  out.value=total+' total · '+skips.size+' skip · '+usable+' usable'+(invalid.length?' · '+invalid.length+' invalid':'');
+  out.title=b.start+'–'+b.end+' · '+usable+' usable invoice'+(usable===1?'':'s')+(invalid.length?' · Invalid: '+invalid.join(', '):'');
   save();
 }
 
@@ -250,7 +274,7 @@ function installUi(){
   box.innerHTML=
     '<div class="bb-range-field"><label for="bbInvoiceRangeStart">Start</label><input id="bbInvoiceRangeStart" inputmode="numeric" placeholder="4001" value="'+escapeHtml(saved.start)+'"></div>'+
     '<div class="bb-range-field"><label for="bbInvoiceRangeEnd">End</label><input id="bbInvoiceRangeEnd" inputmode="numeric" placeholder="4050" value="'+escapeHtml(saved.end)+'"></div>'+
-    '<div class="bb-range-field bb-range-skip"><label for="bbInvoiceRangeSkip">Skip</label><input id="bbInvoiceRangeSkip" inputmode="numeric" placeholder="5,10,15,30" value="'+escapeHtml(saved.skip)+'"></div>'+
+    '<div class="bb-range-field bb-range-skip"><label for="bbInvoiceRangeSkip">Skip Invoice No.</label><input id="bbInvoiceRangeSkip" inputmode="text" placeholder="4005, 4010, 4015" value="'+escapeHtml(saved.skip)+'"></div>'+
     '<div class="bb-range-field bb-range-result"><label for="bbInvoiceRangeResult">Invoice Range</label><input id="bbInvoiceRangeResult" readonly value="Set range"></div>';
 
   header.insertBefore(box,currency);
@@ -318,6 +342,10 @@ function installStyle(){
         font-size:11.5px!important;
         font-weight:700!important;
         box-shadow:none!important;
+      }
+      #bbInvoiceRangeSkip[aria-invalid="true"]{
+        border-color:#b45309!important;
+        background:#fff8eb!important;
       }
       #bbInvoiceRangeResult{
         background:#f4f8fd!important;

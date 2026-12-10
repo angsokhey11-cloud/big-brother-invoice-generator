@@ -12,7 +12,9 @@
   let bbBootstrapPromise = null;
   let bbLocationCustomers = [];
   let bbGlobalCustomers = [];
-  let bbCustomerSearchTimer = 0;
+  let bbOtherSearchQuery = '';
+  let bbOtherSearchStatus = '';
+  let bbAuthorizedLocations = new Set();
   let bbCustomerSearchToken = 0;
 
   function bbReadSession() {
@@ -599,6 +601,7 @@
               )
             : [];
 
+        bbAuthorizedLocations = new Set((data.locations || []).filter(row=>row.active===true || String(row.active).toLowerCase()==='true').map(row=>String(row.locationCode||'').trim()));
         if (!applyInvoiceBootstrapFast(data)) {
           throw new Error('Could not apply invoice database data.');
         }
@@ -671,11 +674,11 @@
 
     const globalMatches = bbGlobalCustomers
       .filter(customer =>
-        !localIds.has(customer.customerId) &&
+        customer.locationCode !== currentLocationCode && !localIds.has(customer.customerId) &&
         bbCustomerMatchesQuery(customer, q)
       );
 
-    const matches = (q ? [...localMatches, ...globalMatches] : localMatches).slice(0, 12);
+    const matches = [...localMatches.slice(0,12), ...globalMatches.slice(0,12)];
 
     list.innerHTML = '';
 
@@ -712,7 +715,24 @@
       list.appendChild(option);
     });
 
-    list.style.display = matches.length ? 'block' : 'none';
+    const action=document.createElement('button');
+    action.type='button';action.className='customer-option bb-other-location-search';
+    action.style.cssText='width:100%;text-align:left;border:0;border-top:1px solid #d5e2ef;background:#eef5ff;color:#18518c;padding:10px;font-weight:700;cursor:pointer';
+    action.textContent=bbOtherSearchStatus==='loading'?'Searching other locations…':bbOtherSearchStatus==='error'?'Retry Search Other Locations':bbOtherSearchStatus==='done'?(globalMatches.length?'Search Other Locations again':'No other-location matches · Search again'):'Search Other Locations';
+    action.disabled=q.length<2||bbOtherSearchStatus==='loading';
+    action.addEventListener('mousedown',event=>{event.preventDefault();if(!action.disabled)action.click()});
+    action.addEventListener('click',()=>{
+      if(action.disabled)return;
+      const typed=String(document.getElementById('customerName')?.value||'').trim();
+      if(typed.length<2)return;
+      bbOtherSearchStatus='loading';
+      bbGlobalCustomers=[];
+      const token=++bbCustomerSearchToken;
+      bbRenderCustomerMatches(typed);
+      void bbSearchCustomersGlobally(typed,token);
+    });
+    list.appendChild(action);
+    list.style.display='block';
   }
 
   async function bbSearchCustomersGlobally(query, token) {
@@ -731,10 +751,13 @@
         .map(row => bbNormalizeCustomer(row))
         .filter(row => row.customerId && row.name);
 
-      bbGlobalCustomers.forEach(bbMergeCustomerIntoPool);
+      bbGlobalCustomers=bbGlobalCustomers.filter(row=>row.locationCode!==currentLocationCode);
+      bbOtherSearchStatus='done';
       bbRenderCustomerMatches(query);
     } catch (error) {
       if (token !== bbCustomerSearchToken) return;
+      bbOtherSearchStatus='error';
+      bbRenderCustomerMatches(query);
       console.warn('BIG BROTHER customer global search:', error);
     }
   }
@@ -745,20 +768,13 @@
     if (!input || !list) return;
 
     const query = String(input.value || '').trim();
-    bbRenderCustomerMatches(query);
-
-    clearTimeout(bbCustomerSearchTimer);
-
-    if (query.length < 2) {
+    if(query.toLowerCase()!==bbOtherSearchQuery){
       bbCustomerSearchToken++;
-      bbGlobalCustomers = [];
-      return;
+      bbGlobalCustomers=[];
+      bbOtherSearchStatus='';
+      bbOtherSearchQuery=query.toLowerCase();
     }
-
-    const token = ++bbCustomerSearchToken;
-    bbCustomerSearchTimer = setTimeout(() => {
-      bbSearchCustomersGlobally(query, token);
-    }, 300);
+    bbRenderCustomerMatches(query);
   };
 
   window.loadCustomersByLocation = async function loadCustomersByLocationSupabase(locationCode) {
@@ -767,13 +783,17 @@
     const code = String(locationCode || '').trim();
     const token = ++locationRequestToken;
 
+    bbLocationCustomers=[];
+    customers=[];
+    locationCustomersLoaded=false;
     if (!code) return;
 
     bbSelectedCustomerId = '';
     bbSelectedCustomerLocationCode = '';
     bbGlobalCustomers = [];
     bbCustomerSearchToken++;
-    clearTimeout(bbCustomerSearchTimer);
+    bbOtherSearchQuery='';
+    bbOtherSearchStatus='';
 
     if (status) {
       status.textContent = 'Loading customers...';
@@ -800,12 +820,13 @@
       locationCustomersLoaded = true;
       cacheSet(CUSTOMER_CACHE_PREFIX + encodeURIComponent(code), bbLocationCustomers);
       renderCustomerOptionsBase();
+      if(document.activeElement===document.getElementById('customerName')&&document.getElementById('customerName')?.value.trim())window.showCustomerOptions();
 
       if (status) {
         status.textContent = bbLocationCustomers.length
           ? bbLocationCustomers.length + ' customers loaded for ' + code +
-            ' • Type 2+ characters to search all customer locations.'
-          : 'No customers found for this location • Type 2+ characters to search all customer locations.';
+            ' • Search Other Locations on demand.'
+          : 'No customers found here • Search Other Locations on demand.';
         status.style.color = bbLocationCustomers.length ? '#2f855a' : '#b7791f';
       }
     } catch (error) {
@@ -861,6 +882,9 @@
     const normalized = bbNormalizeCustomer(customer);
     bbMergeCustomerIntoPool(normalized);
 
+    bbCustomerSearchToken++;
+    bbOtherSearchStatus='';
+    bbGlobalCustomers=[];
     bbSelectedCustomerId = normalized.customerId;
     bbSelectedCustomerLocationCode = normalized.locationCode || '';
 
@@ -1075,7 +1099,8 @@
      Batch picker
   ----------------------------- */
   window.requestSimpleBatchList = async function requestSimpleBatchListSupabase() {
-    return bbRpc('bb_sales_open_batches');
+    const data=await bbRpc('bb_sales_open_batches');
+    return {...data,batches:(Array.isArray(data?.batches)?data.batches:[]).filter(batch=>bbAuthorizedLocations.has(String(batch.locationCode||'').trim()))};
   };
 
   /* -----------------------------
@@ -1230,6 +1255,10 @@
   }
 
   window.postSalesInvoiceBundle = async function postSalesInvoiceBundleSupabase(invoicePayload, paymentPayload) {
+    const selectedLocation=String(invoicePayload?.locationCode||'').trim();
+    const selectedBatch=String(invoicePayload?.batchNumber||'').trim();
+    if(!bbAuthorizedLocations.has(selectedLocation))throw new Error('Invoice location access denied');
+    if(selectedBatch&&!simpleBatchRows.some(b=>b.batchId===selectedBatch&&b.locationCode===selectedLocation&&bbAuthorizedLocations.has(b.locationCode)))throw new Error('Batch location access denied; refresh the invoice generator.');
     // Read the visible multi-source picker; never quietly ignore a selection.
     const selectedWallet=window.BBInvoiceMultiSourceSelection?.()||null;
     if(selectedWallet){
@@ -1593,10 +1622,13 @@
   async function bbStartSupabaseInvoice() {
     try {
       await bbEnsureSession();
-      await Promise.all([
-        loadInvoiceBootstrapFast(),
-        loadSimpleBatchPicker()
-      ]);
+      await loadInvoiceBootstrapFast();
+      // Never render a saved batch list from another login or revoked scope.
+      simpleBatchRows=[];
+      renderSimpleBatchPicker('');
+      try{localStorage.removeItem(SIMPLE_BATCH_LIST_CACHE_KEY)}catch(_){}
+      await loadSimpleBatchPicker();
+      if(!getSelectedSimpleBatch())bbDefaultDirectSaleLocation();
 
       // The saved Batch selection is restored by loadSimpleBatchPicker() without
       // a native "change" event. Run the existing Batch invoice-number loader
@@ -1621,6 +1653,15 @@
     }
   }
 
+  function bbDefaultDirectSaleLocation(){
+    const select=document.getElementById('mainLocation');
+    if(!select||getSelectedSimpleBatch())return;
+    const code=bbAuthorizedLocations.has('PP-01')?'PP-01':(bbAuthorizedLocations.has(select.value)?select.value:(bbAuthorizedLocations.size===1?[...bbAuthorizedLocations][0]:''));
+    if(select.value!==code||currentLocationCode!==code){select.value=code;handleLocationChange(false)}
+  }
+  document.getElementById('batchNumber')?.addEventListener('change',()=>{
+    if(!getSelectedSimpleBatch())bbDefaultDirectSaleLocation();
+  });
   const seqInput=document.getElementById('invoiceNumber');
   const seqBatch=document.getElementById('batchNumber');
   function lockSequence(){

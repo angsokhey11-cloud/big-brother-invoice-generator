@@ -719,7 +719,7 @@
     action.type='button';action.className='customer-option bb-other-location-search';
     action.style.cssText='width:100%;text-align:left;border:0;border-top:1px solid #d5e2ef;background:#eef5ff;color:#18518c;padding:10px;font-weight:700;cursor:pointer';
     action.textContent=bbOtherSearchStatus==='loading'?'Searching other locations…':bbOtherSearchStatus==='error'?'Retry Search Other Locations':bbOtherSearchStatus==='done'?(globalMatches.length?'Search Other Locations again':'No other-location matches · Search again'):'Search Other Locations';
-    action.disabled=q.length<2||bbOtherSearchStatus==='loading';
+    action.disabled=q.length<2||bbOtherSearchStatus==='loading'||!bbAuthorizedLocations.has(currentLocationCode);
     action.addEventListener('mousedown',event=>{event.preventDefault();if(!action.disabled)action.click()});
     action.addEventListener('click',()=>{
       if(action.disabled)return;
@@ -737,10 +737,18 @@
 
   async function bbSearchCustomersGlobally(query, token) {
     try {
-      const data = await bbRpc('bb_sales_search_customers', {
-        p_query: query,
-        p_limit: 12
-      });
+      const locationCode=currentLocationCode;
+      if(!bbAuthorizedLocations.has(locationCode))throw Error('Select an assigned location first.');
+      let data;
+      try{
+        data=await bbRpc('bb_sales_search_other_location_customers_v2',{p_query:query,p_location_code:locationCode,p_limit:12});
+      }catch(error){
+        // Older Local Brain installations can retain the existing explicit
+        // global search until their matching read-only SQL upgrade arrives.
+        if(error?.httpStatus!==404)throw error;
+        data=await bbRpc('bb_sales_search_customers',{p_query:query,p_limit:20});
+      }
+      if(locationCode!==currentLocationCode)return;
 
       if (token !== bbCustomerSearchToken) return;
 
@@ -753,11 +761,11 @@
 
       bbGlobalCustomers=bbGlobalCustomers.filter(row=>row.locationCode!==currentLocationCode);
       bbOtherSearchStatus='done';
-      bbRenderCustomerMatches(query);
+      if(document.activeElement===document.getElementById('customerName'))bbRenderCustomerMatches(query);
     } catch (error) {
       if (token !== bbCustomerSearchToken) return;
       bbOtherSearchStatus='error';
-      bbRenderCustomerMatches(query);
+      if(document.activeElement===document.getElementById('customerName'))bbRenderCustomerMatches(query);
       console.warn('BIG BROTHER customer global search:', error);
     }
   }
@@ -786,14 +794,13 @@
     bbLocationCustomers=[];
     customers=[];
     locationCustomersLoaded=false;
-    if (!code) return;
-
     bbSelectedCustomerId = '';
     bbSelectedCustomerLocationCode = '';
     bbGlobalCustomers = [];
     bbCustomerSearchToken++;
     bbOtherSearchQuery='';
     bbOtherSearchStatus='';
+    if(!code||!bbAuthorizedLocations.has(code))return;
 
     if (status) {
       status.textContent = 'Loading customers...';
@@ -1098,8 +1105,11 @@
   /* -----------------------------
      Batch picker
   ----------------------------- */
+  window.readSimpleBatchCache=()=>[];
+  window.writeSimpleBatchCache=()=>{};
   window.requestSimpleBatchList = async function requestSimpleBatchListSupabase() {
     const data=await bbRpc('bb_sales_open_batches');
+    if(!data?.success)throw Error('Could not load authorized batches.');
     return {...data,batches:(Array.isArray(data?.batches)?data.batches:[]).filter(batch=>bbAuthorizedLocations.has(String(batch.locationCode||'').trim()))};
   };
 

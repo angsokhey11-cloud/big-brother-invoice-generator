@@ -1,0 +1,13 @@
+name: Invoice location control V2 checks
+on:
+  push:
+    branches: [location-control-v2-review, main]
+    paths: ['supabase-adapter.js','preview/invoice-location-v2.test.cjs','.github/workflows/invoice-location-v2.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node preview/invoice-location-v2.test.cjs

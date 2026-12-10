@@ -1,0 +1,17 @@
+name: Desktop invoice range regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop-invoice-range-v1.js'
+      - 'index.html'
+      - 'preview/desktop-invoice-range.test.cjs'
+      - '.github/workflows/desktop-invoice-range-check.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node preview/desktop-invoice-range.test.cjs

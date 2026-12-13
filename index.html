@@ -629,6 +629,7 @@
 </style>`;
         const pwaFitHead = html.toLowerCase().lastIndexOf('</head>');
         if(pwaFitHead >= 0) html = html.slice(0,pwaFitHead) + pwaFitStyle + html.slice(pwaFitHead);
+        html = html.replace(/(<span\b[^>]*\bid="bbInvoiceVersionBadge"[^>]*>)[^<]*(<\/span>)/i, '$1V3.6.1 · Fit V2$2');
       }
 
       document.open();

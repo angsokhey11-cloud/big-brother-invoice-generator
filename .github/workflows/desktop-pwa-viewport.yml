@@ -1,0 +1,22 @@
+name: Desktop PWA viewport checks
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'mobile.html'
+      - 'preview/desktop-pwa-viewport.test.cjs'
+      - '.github/workflows/desktop-pwa-viewport.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'mobile.html'
+      - 'preview/desktop-pwa-viewport.test.cjs'
+      - '.github/workflows/desktop-pwa-viewport.yml'
+permissions:
+  contents: read
+jobs:
+  viewport-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node preview/desktop-pwa-viewport.test.cjs

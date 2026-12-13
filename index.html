@@ -587,6 +587,50 @@
          OPEN FINAL APP
          ======================================================= */
 
+      // Desktop PWA uses its actual available iframe dimensions. The installed
+      // native Windows app retains its existing browser-dock layout.
+      if (location.hostname !== 'app.bigbrother.test') {
+        const pwaFitStyle = `<style id="bbDesktopPwaViewportFitV1">
+/* Desktop PWA: measure the iframe viewport, not the physical monitor.
+   No zoom/transform scaling; print and native Windows are unchanged. */
+@media screen and (min-width:721px){
+  .calculator{
+    box-sizing:border-box!important;
+    width:100%!important;
+    max-width:none!important;
+    margin:0 auto!important;
+    padding-inline:clamp(8px,1.15vw,24px)!important;
+  }
+  .bb-left-column,.bb-right-column{min-width:0!important}
+}
+@media screen and (min-width:901px){
+  .bb-desktop-workspace{
+    grid-template-columns:minmax(0,1fr) minmax(0,clamp(280px,24vw,440px))!important;
+    gap:clamp(8px,1vw,16px)!important;
+  }
+  .product-table-head,.desktop-product-card .product{
+    grid-template-columns:minmax(0,1fr) minmax(0,clamp(64px,6vw,96px)) minmax(0,clamp(78px,7vw,125px)) minmax(0,clamp(90px,8vw,150px))!important;
+  }
+  .product-name-wrap,.product-input-cell,.product-qty-unit-cell{min-width:0!important}
+  .product-input-cell input,.product-qty-unit-cell input{min-width:0!important;width:100%!important}
+  .product-name-wrap{overflow-wrap:anywhere}
+}
+@media screen and (min-width:901px) and (max-width:1199px){
+  .invoice-card .invoice-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  .invoice-card .invoice-grid>div{min-width:0}
+}
+@media screen and (min-width:721px) and (max-width:900px){
+  .bb-desktop-workspace{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:10px}
+}
+@media screen and (min-width:901px) and (max-height:820px){
+  .calculator{padding-top:6px!important;padding-bottom:8px!important}
+  .bb-left-column,.bb-right-column{gap:8px!important}
+}
+</style>`;
+        const pwaFitHead = html.toLowerCase().lastIndexOf('</head>');
+        if(pwaFitHead >= 0) html = html.slice(0,pwaFitHead) + pwaFitStyle + html.slice(pwaFitHead);
+      }
+
       document.open();
 
       document.write(

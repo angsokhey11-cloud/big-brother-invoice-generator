@@ -3,12 +3,13 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const loader=fs.readFileSync('index.html','utf8');
 const mobile=fs.readFileSync('mobile.html','utf8');
+const source=fs.readFileSync('desktop-source-v20260924-invoiceseq1.html','utf8');
 const start=loader.indexOf("      // Desktop PWA uses its actual available iframe dimensions.");
 const end=loader.indexOf('      document.open();',start);
 assert.ok(start>=0&&end>start);
 const patch=loader.slice(start,end);
 function render(hostname){
-  const context={location:{hostname},html:'<html><head><style>.calculator{max-width:1540px}</style></head><body></body></html>'};
+  const context={location:{hostname},html:source};
   vm.runInNewContext(patch,context);
   return context.html;
 }
@@ -20,7 +21,10 @@ assert.ok(cloud.includes('clamp(280px,24vw,440px)'));
 assert.ok(cloud.includes('grid-template-columns:repeat(3,minmax(0,1fr))'));
 assert.ok(cloud.includes('max-width:900px'));
 assert.ok(cloud.includes('max-height:820px'));
-assert.ok(cloud.indexOf('bbDesktopPwaViewportFitV1')<cloud.indexOf('</head>'));
+assert.ok(source.toLowerCase().indexOf('</head>')<source.toLowerCase().lastIndexOf('</head>'),'real source contains both document and print heads');
+assert.ok(cloud.indexOf('bbDesktopPwaViewportFitV1')<cloud.toLowerCase().indexOf('</head>'),'responsive CSS must be in the real document head');
+assert.equal(cloud.slice(cloud.toLowerCase().lastIndexOf('</head>')-500,cloud.toLowerCase().lastIndexOf('</head>')),source.slice(source.toLowerCase().lastIndexOf('</head>')-500,source.toLowerCase().lastIndexOf('</head>')),'print stylesheet untouched');
+assert.ok(cloud.includes('>V3.6.1 · Fit V3</span>'));
 assert.ok(!native.includes('bbDesktopPwaViewportFitV1'));
 assert.ok(!mobile.includes('bbDesktopPwaViewportFitV1'));
 assert.ok(!/transform\s*:\s*scale|zoom\s*:/.test(patch));

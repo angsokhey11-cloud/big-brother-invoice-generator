@@ -627,9 +627,10 @@
   .bb-left-column,.bb-right-column{gap:8px!important}
 }
 </style>`;
-        const pwaFitHead = html.toLowerCase().lastIndexOf('</head>');
+        // The later closing head belongs to the printable invoice string, not the document.
+        const pwaFitHead = html.toLowerCase().indexOf('</head>');
         if(pwaFitHead >= 0) html = html.slice(0,pwaFitHead) + pwaFitStyle + html.slice(pwaFitHead);
-        html = html.replace(/(<span\b[^>]*\bid="bbInvoiceVersionBadge"[^>]*>)[^<]*(<\/span>)/i, '$1V3.6.1 · Fit V2$2');
+        html = html.replace(/(<span\b[^>]*\bid="bbInvoiceVersionBadge"[^>]*>)[^<]*(<\/span>)/i, '$1V3.6.1 · Fit V3$2');
       }
 
       document.open();

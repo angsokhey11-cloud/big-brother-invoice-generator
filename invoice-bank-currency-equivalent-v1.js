@@ -91,11 +91,13 @@ function update(){
  label.textContent=money(actual,from)+' = '+money(value,to)+(from===to?' (same currency)':' (1 USD = '+r.toLocaleString()+' KHR)');
  const bankEnough=value+(to==='KHR'?0.5:0.005)>=planned;
  const after=tx?Math.max(0,remaining):0;
+ const roundingCandidate=tx&&planned>0&&!over&&!mismatch&&after>0&&after<(from==='KHR'?500:0.10);
  if(tx){
   info.style.color=over||mismatch?'#b42318':'#198754';
   info.textContent='Registered available: '+money(available,from)+
    ' · This invoice uses: '+money(debit,from)+
-   ' · Remaining after saving: '+money(after,from)+
+   ' · Remaining before rounding: '+money(after,from)+
+   (roundingCandidate?' · Small balance: closes to zero on save if eligible (shared receipt safeguards apply).':'')+
    (over?' ⚠ Bank amount exceeds the remaining registered balance.':'')+
    (mismatch?' ⚠ Invoice exchange rate differs from the registered approved rate.':'');
  }else{

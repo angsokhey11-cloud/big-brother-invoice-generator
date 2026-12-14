@@ -91,7 +91,7 @@ function update(){
  label.textContent=money(actual,from)+' = '+money(value,to)+(from===to?' (same currency)':' (1 USD = '+r.toLocaleString()+' KHR)');
  const bankEnough=value+(to==='KHR'?0.5:0.005)>=planned;
  const after=tx?Math.max(0,remaining):0;
- const roundingCandidate=tx&&planned>0&&!over&&!mismatch&&after>0&&after<(from==='KHR'?500:0.10);
+ const roundingCandidate=tx&&planned>0&&!over&&!mismatch&&after>0&&after<(from==='KHR'?500:0.10)-1e-8;
  if(tx){
   info.style.color=over||mismatch?'#b42318':'#198754';
   info.textContent='Registered available: '+money(available,from)+

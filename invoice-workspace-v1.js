@@ -32,7 +32,7 @@ function openChild(row,mode){
    path='/invoice-history/index.html';params.set('previewInvoiceId',invoiceId);params.set('previewInvoiceNo',clean(row.invoiceNo));params.set('workspaceMode',mode);
    if(kind==='ar')params.set('workspaceCustomerId',customer.id);
  }
- const url=new URL(path,location.origin);url.search=params.toString();url.searchParams.set('v','20261216-workspace1');
+ const url=new URL(path,location.origin);url.search=params.toString();url.searchParams.set('v','20261216-workspace2');
  const el=node('iframe');el.title=mode==='pay'?'Receive Payment':mode==='edit'?'Edit Invoice':'Invoice Preview';el.src=url.href;el.referrerPolicy='same-origin';
  frame={el,invoiceId,mode,customerId:customer?.id||''};$('bbwsFrame').replaceChildren(el);$('bbwsFrame').hidden=false;$('bbwsList').hidden=true;$('bbwsBack').hidden=false;$('bbwsRefresh').hidden=true;
  $('bbwsTitle').textContent=el.title+' · '+clean(row.invoiceNo);setStatus('');
@@ -140,9 +140,9 @@ function boot(){
  document.body.append(dialog);
  $('bbwsClose').onclick=close;$('bbwsBack').onclick=showList;$('bbwsRefresh').onclick=()=>load(true);$('bbwsMore').onclick=()=>load(false);
  dialog.addEventListener('cancel',e=>{e.preventDefault();if(!childBusy){if(frame)showList();else close();}});
- $('bbwsSearch').addEventListener('input',()=>{search=clean($('bbwsSearch').value).slice(0,160);clearTimeout(searchTimer);epoch++;busy=false;rows=[];hasMore=false;searchTimer=setTimeout(()=>load(true),220);});
+ $('bbwsSearch').addEventListener('input',()=>{search=clean($('bbwsSearch').value).slice(0,160);clearTimeout(searchTimer);epoch++;busy=false;rows=[];hasMore=false;render();searchTimer=setTimeout(()=>load(true),220);});
  $('bbwsScroll').addEventListener('scroll',()=>{const el=$('bbwsScroll');if(kind==='recent'&&hasMore&&!busy&&el.scrollHeight-el.scrollTop-el.clientHeight<60)void load(false);});
- const syncCustomer=()=>{ar.disabled=!chooseCustomer()};for(const event of ['input','change','click','keyup'])document.addEventListener(event,()=>setTimeout(syncCustomer,0),true);syncCustomer();setInterval(syncCustomer,600);
+ const syncCustomer=()=>{ar.disabled=!chooseCustomer()};for(const event of ['input','change','click','keyup'])document.addEventListener(event,()=>setTimeout(syncCustomer,0),true);syncCustomer();setInterval(()=>{syncCustomer();if(dialog.open&&!valid()){if(!childBusy)close();else{rows=[];$('bbwsRows').replaceChildren();setStatus('Account changed during save. Do not submit again.');}}},600);window.addEventListener('storage',e=>{if(e.key==='BB_SUPABASE_DEV_SESSION_V1'&&dialog.open&&!valid()&&!childBusy)close();});
  window.addEventListener('message',event=>{
    if(event.origin!==location.origin||!frame||event.source!==frame.el.contentWindow||!valid())return;
    const msg=event.data;if(!msg||msg.invoiceId!==frame.invoiceId)return;

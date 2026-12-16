@@ -8639,6 +8639,9 @@ function bbEnsureInvoicePromptStyle() {
       color:#18324e;
       font-family:Arial,Helvetica,sans-serif;
     }
+    #bbInvoiceCompletePrompt .bb-invoice-prompt-card{
+      width:min(560px,100%);
+    }
     .bb-invoice-prompt-title{
       margin:0 0 16px;
       color:#17457a;
@@ -8683,7 +8686,7 @@ function bbEnsureInvoicePromptStyle() {
       border:1px solid #d8e2ee;
       border-radius:9px;
       background:#f8fbff;
-      max-height:150px;
+      max-height:min(260px,36dvh);
       overflow:auto;
     }
     .bb-invoice-prompt-items-title{
@@ -8696,16 +8699,27 @@ function bbEnsureInvoicePromptStyle() {
     }
     .bb-invoice-prompt-item{
       display:grid;
-      grid-template-columns:minmax(0,1fr) auto;
-      gap:10px;
+      grid-template-columns:28px minmax(0,1fr) auto;
+      gap:9px;
       align-items:center;
-      padding:4px 0;
+      padding:6px 0;
       border-top:1px solid #e7edf5;
       font-size:12px;
       line-height:1.25;
     }
-    .bb-invoice-prompt-item:first-of-type{border-top:0}
-    .bb-invoice-prompt-item-code{
+    .bb-invoice-prompt-item-head{
+      color:#64758a;
+      font-size:11px;
+      font-weight:800;
+      border-top:0;
+      padding:4px 0 6px;
+    }
+    .bb-invoice-prompt-item-number{
+      color:#64758a;
+      font-variant-numeric:tabular-nums;
+      text-align:center;
+    }
+    .bb-invoice-prompt-item-name{
       min-width:0;
       color:#173b70;
       font-weight:800;
@@ -8782,6 +8796,7 @@ function bbEnsureInvoicePromptStyle() {
       .bb-invoice-prompt-row{grid-template-columns:96px minmax(0,1fr);font-size:12px}
       .bb-invoice-prompt-row.total strong{font-size:17px}
       .bb-invoice-prompt-actions{gap:7px}
+      .bb-invoice-prompt-item{grid-template-columns:22px minmax(0,1fr) auto;gap:6px}
     }
   `;
   document.head.appendChild(style);
@@ -8806,21 +8821,25 @@ function bbConfirmInvoiceCompletion(payload) {
     const qty = Number(item?.qty) || 0;
     const unit = String(item?.unit || "").trim();
     const key = sku + "||" + unit;
-    const current = bbSkuTotals.get(key) || { sku, unit, qty:0 };
+    const productName = [item?.productName,item?.name,item?.productGroupName,item?.groupName]
+      .map(value => String(value || "").trim()).find(Boolean) || "";
+    const current = bbSkuTotals.get(key) || { sku, unit, qty:0, productName:"" };
+    if (!current.productName && productName) current.productName = productName;
     current.qty += qty;
     bbSkuTotals.set(key,current);
   });
 
   const bbSkuHtml = [...bbSkuTotals.values()]
     .filter(item => item.qty > 0)
-    .map(item => {
+    .map((item,index) => {
       const qtyText = Number(item.qty).toLocaleString("en-US", {
         maximumFractionDigits: 2
       });
       const unitText = item.unit ? " " + escapeHtml(item.unit) : "";
       return `
         <div class="bb-invoice-prompt-item">
-          <div class="bb-invoice-prompt-item-code">${escapeHtml(item.sku)}</div>
+          <div class="bb-invoice-prompt-item-number">${index+1}</div>
+          <div class="bb-invoice-prompt-item-name">${escapeHtml(item.productName || item.sku)}</div>
           <div class="bb-invoice-prompt-item-qty">${qtyText}${unitText}</div>
         </div>
       `;
@@ -8860,7 +8879,10 @@ function bbConfirmInvoiceCompletion(payload) {
         </div>
         ${bbSkuHtml ? `
           <div class="bb-invoice-prompt-items">
-            <div class="bb-invoice-prompt-items-title">Product QTY by SKU</div>
+            <div class="bb-invoice-prompt-items-title">Product Quantities</div>
+            <div class="bb-invoice-prompt-item bb-invoice-prompt-item-head">
+              <div class="bb-invoice-prompt-item-number">#</div><div>Product Name</div><div>Qty</div>
+            </div>
             ${bbSkuHtml}
           </div>
         ` : ""}

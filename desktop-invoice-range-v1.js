@@ -23,7 +23,7 @@ async function resolveRange(){
  if(pendingSave())return;
  const b=bounds(),key=scope(),input=$('invoiceNumber'),token=++serial;
  ready=false;
- if(!key||!b||skipDetails(b).invalid.length||b.end-b.start>100000){if(input&&key&&b)input.value='Unavailable';return;}
+ if(!key||!b||skipDetails(b).invalid.length||b.end-b.start>100000){if(input&&key&&hasDraftRange())input.value='Unavailable';return;}
  if(!input)return;
  input.dataset.bbInvoiceRangeComplete='';input.value='Loading...';
  try{

@@ -572,6 +572,7 @@
   ----------------------------- */
   window.loadNextInvoiceNumber = async function loadNextInvoiceNumberSupabase() {
     const input = document.getElementById('invoiceNumber');
+    const batchAtRequest=document.getElementById('batchNumber')?.value||'';
     const manualInvoiceNo = bbManualInvoiceSequenceNo();
 
     if (manualInvoiceNo) {
@@ -584,9 +585,11 @@
     try {
       const data = await bbRpc('bb_sales_next_invoice_no');
       if (!data?.success || !data.invoiceNo) throw new Error('Could not get the next Invoice No.');
+      if((document.getElementById('batchNumber')?.value||'')!==batchAtRequest)return;
       setInvoiceNumber(data.invoiceNo);
       return data.invoiceNo;
     } catch (error) {
+      if((document.getElementById('batchNumber')?.value||'')!==batchAtRequest)return;
       if (input) input.value = 'Unavailable';
       bbShowDatabaseError(error);
       throw error;

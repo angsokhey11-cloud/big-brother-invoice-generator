@@ -9,7 +9,7 @@
 (function(){
   'use strict';
 
-  const BUILD='20261216-product-list1';
+  const BUILD='20261216-product-list2';
   const PAGE_SIZE=Number.MAX_SAFE_INTEGER; // All matching rows in one scrollable list.
   const EPS=0.000001;
 
@@ -43,6 +43,7 @@
   let open=false;
   let refreshing=false;
   let lastBatchStockKey='';
+  let directStockDirty=false;
   let searchQuery='';
 
   function codeOf(product){
@@ -557,7 +558,7 @@
       const refresh=force ? direct?.refresh : (direct?.ensure || direct?.refresh);
 
       if(typeof refresh==='function'){
-        await refresh();
+        await refresh();directStockDirty=false;
       }
     }catch(error){
       console.warn('Invoice Direct Sale stock refresh:',error);
@@ -645,7 +646,7 @@
     if(batch){
       if(lastBatchStockKey!==clean(batch.batchId))await refreshBatchBeforeOpen();
     }else{
-      await refreshDirectSaleBeforeOpen();
+      await refreshDirectSaleBeforeOpen(directStockDirty);
     }
 
     setTimeout(()=>{
@@ -1157,7 +1158,8 @@
       build:BUILD,
       render,
       refreshBatch:refreshBatchBeforeOpen,
-      refreshWarehouse:refreshDirectSaleBeforeOpen
+      refreshWarehouse:refreshDirectSaleBeforeOpen,
+      invalidateStock:()=>{lastBatchStockKey='';directStockDirty=true;}
     };
   }
 

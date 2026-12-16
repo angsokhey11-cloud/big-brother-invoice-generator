@@ -1,0 +1,14 @@
+name: Invoice Generator workspace regression
+on:
+  push:
+    branches: [main]
+    paths: ['invoice-workspace-v1.js','preview/invoice-workspace.test.cjs','.github/workflows/invoice-workspace.yml']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node preview/invoice-workspace.test.cjs

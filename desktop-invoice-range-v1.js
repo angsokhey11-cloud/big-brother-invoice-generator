@@ -15,7 +15,7 @@ let activeScope=null,used=new Set(),serial=0,ready=false,timer=0;
 function pendingSave(){return window.bbInvoiceSaving===true||window.bbInvoiceHasPendingSave?.()===true}
 function hasDraftRange(){return ['bbInvoiceRangeStart','bbInvoiceRangeEnd','bbInvoiceRangeSkip'].some(id=>String($(id)?.value||'').trim())}
 function fields(v){for(const [id,key] of [['bbInvoiceRangeStart','start'],['bbInvoiceRangeEnd','end'],['bbInvoiceRangeSkip','skip']])if($(id))$(id).value=v[key]||''}
-function numberValue(n){return 'INV-'+String(n).padStart(String($('bbInvoiceRangeStart')?.value||'').length,'0')}
+function numberValue(n){return 'INV-'+String(n).padStart(cleanDigits($('bbInvoiceRangeStart')?.value).length,'0')}
 function setRangeNumber(n){const input=$('invoiceNumber');if(!input)return;input.dataset.bbInvoiceRangeComplete=n==null?'1':'';input.value=n==null?'Range Complete':numberValue(n);input.title=n==null?'Invoice range completed. Set a new paper invoice range.':'';}
 function invalidate(){serial++;ready=false;used=new Set();clearTimeout(timer)}
 function firstAvailable(b,from=b.start){const skips=skippedSet(b);for(let n=from;n<=b.end;n++)if(!skips.has(n)&&!used.has(n))return n;return null}

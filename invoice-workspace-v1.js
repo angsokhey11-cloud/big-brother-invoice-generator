@@ -23,18 +23,21 @@ function showList(){if(childBusy)return;frame=null;$('bbwsFrame').replaceChildre
 function openChild(row,mode){
  if(!guard()||childBusy)return;
  const invoiceId=clean(row.invoiceId);if(!invoiceId)return;
+ if(mode==='upload'&&!(kind==='recent'&&scanMode&&row.pendingScan===true))return;
  if(mode==='edit'&&!(kind==='recent'&&row.canEdit===true))return;
  if(mode==='pay'&&!(kind==='ar'&&row.canReceive===true&&customer?.id===row.customerId))return;
  const params=new URLSearchParams({workspace:'1'});
  let path;
- if(mode==='pay'){
+ if(mode==='upload'){
+   path='/big-brother-real-invoice/index.html';params.set('workspaceInvoiceId',invoiceId);
+ }else if(mode==='pay'){
    path='/big-brother-ar/index.html';params.set('view','all');params.set('workspaceCustomerId',customer.id);params.set('workspaceInvoiceId',invoiceId);
  }else{
    path='/invoice-history/index.html';params.set('previewInvoiceId',invoiceId);params.set('previewInvoiceNo',clean(row.invoiceNo));params.set('workspaceMode',mode);
    if(kind==='ar')params.set('workspaceCustomerId',customer.id);
  }
- const url=new URL(path,location.origin);url.search=params.toString();url.searchParams.set('v','20261216-workspace2');
- const el=node('iframe');el.title=mode==='pay'?'Receive Payment':mode==='edit'?'Edit Invoice':'Invoice Preview';el.src=url.href;el.referrerPolicy='same-origin';
+ const url=new URL(path,location.origin);url.search=params.toString();url.searchParams.set('v',mode==='upload'?'20261217-personal-scan-upload1':'20261216-workspace2');
+ const el=node('iframe');el.title=mode==='upload'?'Upload Invoice':mode==='pay'?'Receive Payment':mode==='edit'?'Edit Invoice':'Invoice Preview';if(mode==='upload')el.allow='camera; clipboard-read';el.src=url.href;el.referrerPolicy='same-origin';
  frame={el,invoiceId,mode,customerId:customer?.id||''};$('bbwsFrame').replaceChildren(el);$('bbwsFrame').hidden=false;$('bbwsList').hidden=true;$('bbwsBack').hidden=false;$('bbwsRefresh').hidden=true;
  $('bbwsTitle').textContent=el.title+' · '+clean(row.invoiceNo);setStatus('');
 }
@@ -51,8 +54,13 @@ function render(){
    line.append(id);
    for(const val of (kind==='recent'?[date(row.invoiceDate),clean(row.paymentMethod),money(row.grandTotal,row.currency)]:[date(row.invoiceDate),date(row.dueDate),clean(row.arStatus),money(row.outstanding,row.currency)]))line.append(node('td',val));
    if(kind==='recent')line.append(node('td',row.pendingScan===true?'Pending':'—'));
-   const actions=node('td',null,'bbws-actions');actions.append(button('View',()=>openChild(row,'view')));
-   if(kind==='recent'&&row.canEdit===true)actions.append(button('Edit',()=>openChild(row,'edit'),'bbws-button bbws-primary'));
+   const actions=node('td',null,'bbws-actions');
+   if(kind==='recent'&&scanMode){
+     if(row.pendingScan===true)actions.append(button('Upload Invoice',()=>openChild(row,'upload'),'bbws-button bbws-primary'));
+   }else{
+     actions.append(button('View',()=>openChild(row,'view')));
+     if(kind==='recent'&&row.canEdit===true)actions.append(button('Edit',()=>openChild(row,'edit'),'bbws-button bbws-primary'));
+   }
    if(kind==='ar'&&row.canReceive===true)actions.append(button('Receive Payment',()=>openChild(row,'pay'),'bbws-button bbws-primary'));
    line.append(actions);tb.append(line);
  }
@@ -154,6 +162,11 @@ function boot(){
    if(event.origin!==location.origin||!frame||event.source!==frame.el.contentWindow||!valid())return;
    const msg=event.data;if(!msg||msg.invoiceId!==frame.invoiceId)return;
    if(msg.type==='bb-invoice-workspace-busy'){setChildBusy(msg.busy===true);return;}
+   if(frame.mode==='upload'&&['bb-invoice-workspace-uploaded','bb-invoice-workspace-scan-changed','bb-invoice-workspace-scan-cancel'].includes(msg.type)){
+     if(msg.type==='bb-invoice-workspace-uploaded'||msg.type==='bb-invoice-workspace-scan-changed'){dirty=true;setChildBusy(false);showList();}
+     else if(!childBusy)showList();
+     return;
+   }
    if(msg.type==='bb-invoice-workspace-updated'&&frame.mode==='edit'){dirty=true;window.BBInvoiceDesktopProductPickerV1?.invalidateStock?.();setStatus('Correction saved. Return to your invoice list.');}
    if(msg.type==='bb-invoice-workspace-paid'&&frame.mode==='pay'&&msg.customerId===frame.customerId){dirty=true;setStatus('Payment saved. Return to Customer A/R to see the updated balance.');}
  });

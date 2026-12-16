@@ -18,7 +18,7 @@ function setStatus(t){$('bbwsStatus').textContent=t||''}
 function guard(){if(valid())return true;rows=[];hasMore=false;$('bbwsRows').replaceChildren();setStatus('Account changed. Close and reopen the workspace.');return false}
 function chooseCustomer(){const c=window.bbGetSelectedCustomerForBank?.();return c&&clean(c.customerId)?{id:clean(c.customerId),name:clean(c.name),location:clean(c.locationCode)}:null}
 function setChildBusy(value){childBusy=!!value;$('bbwsBack').disabled=childBusy;$('bbwsClose').disabled=childBusy;if(childBusy)setStatus('Saving — keep this workspace open.');}
-function close(){if(childBusy)return;clearTimeout(searchTimer);epoch++;busy=false;rows=[];frame=null;owner='';kind='';customer=null;$('bbwsFrame').replaceChildren();$('bbwsRows').replaceChildren();$('bbwsDialog').close();returnFocus?.focus();returnFocus=null}
+function close(){if(childBusy)return;clearTimeout(searchTimer);epoch++;busy=false;$('bbwsRefresh').disabled=false;rows=[];frame=null;owner='';kind='';customer=null;$('bbwsFrame').replaceChildren();$('bbwsRows').replaceChildren();$('bbwsDialog').close();returnFocus?.focus();returnFocus=null}
 function showList(){if(childBusy)return;frame=null;$('bbwsFrame').replaceChildren();$('bbwsFrame').hidden=true;$('bbwsList').hidden=false;$('bbwsBack').hidden=true;$('bbwsRefresh').hidden=false;$('bbwsTitle').textContent=kind==='recent'?'My Recent Invoices':'Customer A/R';if(dirty){dirty=false;void load(true);}else render();}
 function openChild(row,mode){
  if(!guard()||childBusy)return;
@@ -42,13 +42,14 @@ function render(){
  if(!guard())return;
  const body=$('bbwsRows');body.replaceChildren();
  const table=node('table'),head=node('thead'),tr=node('tr');
- for(const label of (kind==='recent'?['Invoice / Customer','Created','Invoice date','Payment','Total','Scan','Actions']:['Invoice','Invoice date','Due date','Status','Outstanding','Actions']))tr.append(node('th',label));
+ for(const label of (kind==='recent'?['Created','Invoice / Customer','Invoice date','Payment','Total','Scan','Actions']:['Invoice','Invoice date','Due date','Status','Outstanding','Actions']))tr.append(node('th',label));
  head.append(tr);table.append(head);const tb=node('tbody');
  for(const row of rows){
    const line=node('tr'),id=node('td');id.append(node('strong',clean(row.invoiceNo)||row.invoiceId));
    if(kind==='recent')id.append(node('small',clean(row.customer)+' · '+clean(row.locationCode),'bbws-sub'));
+   if(kind==='recent')line.append(node('td',created(row.createdAt),'bbws-created'));
    line.append(id);
-   for(const val of (kind==='recent'?[created(row.createdAt),date(row.invoiceDate),clean(row.paymentMethod),money(row.grandTotal,row.currency)]:[date(row.invoiceDate),date(row.dueDate),clean(row.arStatus),money(row.outstanding,row.currency)]))line.append(node('td',val));
+   for(const val of (kind==='recent'?[date(row.invoiceDate),clean(row.paymentMethod),money(row.grandTotal,row.currency)]:[date(row.invoiceDate),date(row.dueDate),clean(row.arStatus),money(row.outstanding,row.currency)]))line.append(node('td',val));
    if(kind==='recent')line.append(node('td',row.pendingScan===true?'Pending':'—'));
    const actions=node('td',null,'bbws-actions');actions.append(button('View',()=>openChild(row,'view')));
    if(kind==='recent'&&row.canEdit===true)actions.append(button('Edit',()=>openChild(row,'edit'),'bbws-button bbws-primary'));
@@ -66,7 +67,7 @@ async function load(reset=false){
  if(!reset&&(busy||!hasMore))return;
  if(reset){epoch++;rows=[];hasMore=false;$('bbwsScroll').scrollTop=0;}
  const serial=epoch,scope=kind,who=owner,wanted=customer?.id||'',query=search;
- busy=true;setStatus('Loading…');render();
+ busy=true;$('bbwsRefresh').disabled=true;setStatus('Loading…');render();
  try{
    let data;
    if(scope==='recent'){
@@ -87,7 +88,7 @@ async function load(reset=false){
    }
    setStatus('');
  }catch(error){if(serial===epoch&&valid()){setStatus(clean(error?.message||error));hasMore=false;}}
- finally{if(serial===epoch&&valid()){busy=false;render();}}
+ finally{if(serial===epoch&&valid()){busy=false;$('bbwsRefresh').disabled=false;render();}}
 }
 function open(mode){
  if($('bbwsDialog').open)return;
@@ -123,6 +124,7 @@ function boot(){
  #bbwsRows th{position:sticky;top:0;z-index:1;background:#eff5fb;color:#294a73;text-align:left;white-space:nowrap;padding:9px 8px}
  #bbwsRows td{border-bottom:1px solid #e3ebf4;padding:9px 8px;vertical-align:middle}
  #bbwsRows .bbws-sub{display:block;font-size:11px;color:#627991;margin-top:4px}
+ #bbwsRows .bbws-created{white-space:nowrap;font-variant-numeric:tabular-nums}
  #bbwsRows .bbws-actions{white-space:nowrap}.bbws-actions button{margin-right:5px}
  .bbws-button{border:1px solid #b9cde4!important;border-radius:7px!important;background:#f4f8fc!important;color:#164579!important;font:700 12px Arial,sans-serif!important;padding:7px 10px!important;cursor:pointer;width:auto!important;min-height:30px}
  .bbws-primary{background:#225bc0!important;color:white!important;border-color:#225bc0!important}
@@ -141,14 +143,13 @@ function boot(){
  const dialog=node('dialog');dialog.id='bbwsDialog';dialog.className='no-print';
  dialog.innerHTML='<div class="bbws-shell"><div class="bbws-head"><button type="button" class="bbws-button" id="bbwsBack" hidden>Back</button><h2 id="bbwsTitle"></h2><button type="button" class="bbws-button" id="bbwsRefresh">Refresh</button><button type="button" class="bbws-button" id="bbwsClose">Close</button></div><div id="bbwsStatus" role="status"></div><div id="bbwsList"><div id="bbwsScanTabs" hidden><button type="button" class="bbws-button" id="bbwsAll">All Invoices</button> <button type="button" class="bbws-button" id="bbwsPending">Pending Scan</button></div><input id="bbwsSearch" type="search" autocomplete="off" placeholder="Search my invoices by invoice number or customer"><div id="bbwsTotals" hidden><div id="bbwsCustomer"></div><div class="bbws-total">USD outstanding<strong id="bbwsUSD"></strong></div><div class="bbws-total">KHR outstanding<strong id="bbwsKHR"></strong></div></div><div id="bbwsCount"></div><div id="bbwsScroll"><div id="bbwsRows"></div></div><button class="bbws-button" id="bbwsMore" type="button" hidden>Load next 30</button></div><div id="bbwsFrame" hidden></div></div>';
  document.body.append(dialog);
- $('bbwsAll').onclick=()=>{scanMode=false;clearTimeout(searchTimer);void load(true);};$('bbwsPending').onclick=()=>{scanMode=true;clearTimeout(searchTimer);void load(true);};
- $('bbwsClose').onclick=close;$('bbwsBack').onclick=showList;$('bbwsRefresh').onclick=()=>load(true);$('bbwsMore').onclick=()=>load(false);
+ $('bbwsAll').onclick=()=>{if(!scanMode)return;scanMode=false;clearTimeout(searchTimer);void load(true);};$('bbwsPending').onclick=()=>{if(scanMode)return;scanMode=true;clearTimeout(searchTimer);void load(true);};
+ $('bbwsClose').onclick=close;$('bbwsBack').onclick=showList;$('bbwsRefresh').onclick=()=>{if(!busy){clearTimeout(searchTimer);void load(true);}};$('bbwsMore').onclick=()=>load(false);
  dialog.addEventListener('cancel',e=>{e.preventDefault();if(!childBusy){if(frame)showList();else close();}});
  $('bbwsSearch').addEventListener('input',()=>{search=clean($('bbwsSearch').value).slice(0,160);clearTimeout(searchTimer);epoch++;busy=false;rows=[];hasMore=false;render();searchTimer=setTimeout(()=>load(true),220);});
  $('bbwsScroll').addEventListener('scroll',()=>{const el=$('bbwsScroll');if(kind==='recent'&&hasMore&&!busy&&el.scrollHeight-el.scrollTop-el.clientHeight<60)void load(false);});
  const syncCustomer=()=>{ar.disabled=!chooseCustomer()};for(const event of ['input','change','click','keyup'])document.addEventListener(event,()=>setTimeout(syncCustomer,0),true);syncCustomer();setInterval(()=>{syncCustomer();if(dialog.open&&!valid()){if(!childBusy)close();else{rows=[];$('bbwsRows').replaceChildren();setStatus('Account changed during save. Do not submit again.');}}},600);window.addEventListener('storage',e=>{if(e.key==='BB_SUPABASE_DEV_SESSION_V1'&&dialog.open&&!valid()&&!childBusy)close();});
- let lastFocusRefresh=0;
- window.addEventListener('focus',()=>{if(dialog.open&&valid()&&kind==='recent'&&!frame&&!busy&&Date.now()-lastFocusRefresh>5000){lastFocusRefresh=Date.now();void load(true);}});
+ // No focus-triggered or timed database refresh. Use explicit Refresh, tab/search/page actions or a confirmed child edit/payment.
  window.addEventListener('message',event=>{
    if(event.origin!==location.origin||!frame||event.source!==frame.el.contentWindow||!valid())return;
    const msg=event.data;if(!msg||msg.invoiceId!==frame.invoiceId)return;

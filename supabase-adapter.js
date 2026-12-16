@@ -1371,6 +1371,7 @@
           ' The original draft has changed. Reopen the original invoice or have an admin reconcile it first.');
       }
     }
+    if(!pending)await window.BBInvoiceRangeDetectorV1?.verifyNewSave?.(invoicePayload);
     const invoiceId=pending?.invoiceId||invoicePayload.invoiceId;
     if(!invoiceId)throw new Error('Missing invoice ID. Invoice not sent.');
     invoicePayload.invoiceId=invoiceId;
@@ -1768,6 +1769,7 @@
       locationCode:String(customer.locationCode||'').trim()
     };
   };
+  window.bbInvoiceHasPendingSave=()=>!!bbReadPendingInvoice();
   window.BBInvoiceBankRpc = bbRpc;
   window.BBInvoiceBankAuthToken = () => String(bbReadSession()?.access_token || '');
 })();

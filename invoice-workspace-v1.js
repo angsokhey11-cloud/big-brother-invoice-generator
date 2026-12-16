@@ -147,6 +147,8 @@ function boot(){
  $('bbwsSearch').addEventListener('input',()=>{search=clean($('bbwsSearch').value).slice(0,160);clearTimeout(searchTimer);epoch++;busy=false;rows=[];hasMore=false;render();searchTimer=setTimeout(()=>load(true),220);});
  $('bbwsScroll').addEventListener('scroll',()=>{const el=$('bbwsScroll');if(kind==='recent'&&hasMore&&!busy&&el.scrollHeight-el.scrollTop-el.clientHeight<60)void load(false);});
  const syncCustomer=()=>{ar.disabled=!chooseCustomer()};for(const event of ['input','change','click','keyup'])document.addEventListener(event,()=>setTimeout(syncCustomer,0),true);syncCustomer();setInterval(()=>{syncCustomer();if(dialog.open&&!valid()){if(!childBusy)close();else{rows=[];$('bbwsRows').replaceChildren();setStatus('Account changed during save. Do not submit again.');}}},600);window.addEventListener('storage',e=>{if(e.key==='BB_SUPABASE_DEV_SESSION_V1'&&dialog.open&&!valid()&&!childBusy)close();});
+ let lastFocusRefresh=0;
+ window.addEventListener('focus',()=>{if(dialog.open&&valid()&&kind==='recent'&&!frame&&!busy&&Date.now()-lastFocusRefresh>5000){lastFocusRefresh=Date.now();void load(true);}});
  window.addEventListener('message',event=>{
    if(event.origin!==location.origin||!frame||event.source!==frame.el.contentWindow||!valid())return;
    const msg=event.data;if(!msg||msg.invoiceId!==frame.invoiceId)return;

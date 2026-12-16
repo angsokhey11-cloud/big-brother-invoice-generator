@@ -1,0 +1,9 @@
+const assert=require('node:assert/strict'),fs=require('fs'),path=require('path'),vm=require('vm');
+const source=fs.readFileSync(path.join(__dirname,'../desktop-product-picker-v1.js'),'utf8');
+const exposed=source.slice(0,source.indexOf("  if(document.readyState==='loading')"))+'\nwindow.test={PRODUCT_ORDER,GROUP_ORDER,visibleRows,setQuery:v=>searchQuery=v,setGroups:v=>useGroups=v};})();';
+let batch=null;const rows=[{code:'FF-2L',name:'Farm Fresh',remainingQty:5},{code:'KIRP-Y135',name:'Plain Yogurt',remainingQty:2},{code:'KIR3-830',name:'Kirisu Milk',remainingQty:3},{code:'OM-2L',name:'Omore',remainingQty:0},{code:'SERVICE',name:'Delivery',itemType:'SERVICE'},{code:'NEG',name:'Negative',remainingQty:-1}];
+const ctx={window:{BBDirectSaleSourceV1:{balances:()=>[{productCode:'FF-2L',totalAvailable:5},{productCode:'KIRP-Y135',totalAvailable:2},{productCode:'KIR3-830',totalAvailable:3},{productCode:'OM-2L',totalAvailable:0},{productCode:'NEG',totalAvailable:-1}]}},getSelectedSimpleBatch:()=>batch,getInvoiceSearchPool:()=>rows};
+vm.runInNewContext(exposed,ctx);const t=ctx.window.test, codes=()=>Array.from(t.visibleRows(),r=>r.code);
+assert.deepEqual(codes(),['KIR3-830','KIRP-Y135','FF-2L','SERVICE']);
+assert.equal(t.GROUP_ORDER[2],'KIR-135-GRP');t.setQuery('Yogurt');assert.deepEqual(codes(),['KIRP-Y135']);t.setQuery('');batch={batchId:'TEST'};assert.deepEqual(codes(),['KIR3-830','KIRP-Y135','FF-2L','SERVICE']);
+assert.ok(source.includes("event.key==='ArrowDown'||event.key==='ArrowUp'"));assert.ok(source.includes("q('#bbInvoiceDesktopProductSearch')?.focus()"));console.log('PASS product order, direct stock filter, services, batch filter and keyboard markers');

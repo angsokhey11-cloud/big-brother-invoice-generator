@@ -3,28 +3,28 @@
    Replaces the search box with:
    - Add Product button
    - Calculator-style Use Product Groups checkbox
-   - one horizontal row of up to 7 Product Name buttons
+   - scrollable vertical list with keyboard navigation
    - live Batch remaining-product filtering
 */
 (function(){
   'use strict';
 
-  const BUILD='20261103-stock-cache1';
-  const PAGE_SIZE=7;
+  const BUILD='20261216-product-list1';
+  const PAGE_SIZE=Number.MAX_SAFE_INTEGER; // All matching rows in one scrollable list.
   const EPS=0.000001;
 
   const PRODUCT_ORDER=[
     'KIR3-2L','KIRB-2L','KIR0-830','KIR3-830',
+    'KIRP-Y135','KIRS-Y135','KIRV-Y135',
     'FF-2L','AF-2L','VP-2L','OM-2L',
     'GF-190','GF-1L','GFJ-1L',
-    'KIRP-Y135','KIRS-Y135','KIRV-Y135',
     'CH-O220','CHM-220','CHP-220','CHS-220','CHT-220'
   ];
   const GROUP_ORDER=[
-    'KIR-2L-GRP','KIR-830-GRP',
+    'KIR-2L-GRP','KIR-830-GRP','KIR-135-GRP',
     'FF-2L','AF-2L','VP-2L','OM-2L',
     'GF-190','GF-1L','GFJ-1L',
-    'KIR-135-GRP','CMP-220ML-GRP'
+    'CMP-220ML-GRP'
   ];
 
   const PRODUCT_RANK=new Map(PRODUCT_ORDER.map((code,index)=>[code,index]));
@@ -235,8 +235,9 @@
     const pool=rawPool();
 
     if(!batch){
+      const balances=directSaleBalanceMap();
       const rows=pool
-        .filter(row=>!isGroup(row))
+        .filter(row=>!isGroup(row)&&(isService(row)||num(balances.get(codeOf(row))?.totalAvailable)>EPS))
         .slice()
         .sort(productCompare);
 
@@ -289,6 +290,7 @@
     ensureActiveVisible(rows);
     const button=q('#bbInvoiceDesktopProductButtons .bb-invoice-product-name-button[data-row-index="'+activeIndex+'"]');
     if(button){
+      button.scrollIntoView({block:'nearest'});
       try{button.focus({preventScroll:true})}catch(_){button.focus()}
     }
   }
@@ -307,7 +309,9 @@
 
     ensureActiveVisible(rows);
     render();
-    requestAnimationFrame(focusActiveProduct);
+    const active=q('#bbInvoiceDesktopProductButtons [data-row-index="'+activeIndex+'"]');
+    active?.scrollIntoView({block:'nearest'});
+    if(document.activeElement!==q('#bbInvoiceDesktopProductSearch'))requestAnimationFrame(focusActiveProduct);
   }
 
   function pickerContextText(rows){
@@ -440,9 +444,7 @@
     syncToggle();
 
     meta.textContent=pickerContextText(rows);
-    pageText.textContent=rows.length
-      ? ((start+1)+'-'+Math.min(start+PAGE_SIZE,rows.length)+' / '+rows.length)
-      : '0 / 0';
+    pageText.textContent=rows.length+' product'+(rows.length===1?'':'s');
     prev.disabled=start<=0;
     next.disabled=start>=maxWindowStart(rows) || !rows.length;
 
@@ -455,12 +457,13 @@
 
     if(!open)return;
 
+    if(refreshing){const notice=document.createElement('div');notice.className='bb-invoice-product-empty';notice.textContent='Loading stock…';buttons.appendChild(notice);return;}
     if(!rows.length){
       const empty=document.createElement('div');
       empty.className='bb-invoice-product-empty';
       empty.textContent=selectedBatch()
         ? 'No remaining products in this Batch.'
-        : 'No products are available.';
+        : 'No matching available products.';
       buttons.appendChild(empty);
       return;
     }
@@ -513,28 +516,21 @@
       });
 
       button.addEventListener('keydown',event=>{
-        if(event.key==='ArrowLeft'){
+        if(event.key==='ArrowUp'){
           event.preventDefault();
           moveActive(-1);
           return;
         }
-        if(event.key==='ArrowRight'){
+        if(event.key==='ArrowDown'){
           event.preventDefault();
           moveActive(1);
           return;
         }
-        if(event.key==='ArrowUp'){
-          event.preventDefault();
-          const search=q('#bbInvoiceDesktopProductSearch');
-          if(search){
-            try{search.focus({preventScroll:true})}catch(_){search.focus()}
-            try{search.select()}catch(_){}
-          }
-          return;
-        }
+        if(event.key.length===1&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&event.key!==' '){const search=q('#bbInvoiceDesktopProductSearch');if(search){event.preventDefault();search.focus();search.value=event.key;search.dispatchEvent(new Event('input',{bubbles:true}));}}
       });
 
       button.addEventListener('click',()=>{
+        if(refreshing||!visibleRows().some(row=>codeOf(row)===codeOf(product)))return;
         activeIndex=rowIndex;
         open=false;
         render();
@@ -658,7 +654,7 @@
         page=0;
         activeIndex=0;
         render();
-        focusActiveProduct();
+        q('#bbInvoiceDesktopProductSearch')?.focus();
       }
     },0);
   }
@@ -837,6 +833,7 @@
         text-align:center;
       }
 
+      #bbInvoiceDesktopProductPrev,#bbInvoiceDesktopProductNext{display:none!important}
       .bb-invoice-product-page-button{
         width:28px;
         height:26px;
@@ -857,47 +854,51 @@
 
       #bbInvoiceDesktopProductButtons{
         display:grid;
-        grid-template-columns:repeat(7,minmax(0,1fr));
-        gap:7px;
+        grid-template-columns:minmax(0,1fr);
+        gap:3px;
         align-items:stretch;
+        max-height:min(48vh,360px);
+        overflow-y:auto;
+        overscroll-behavior:contain;
       }
 
       .bb-invoice-product-name-button{
         min-width:0;
-        min-height:54px;
+        min-height:38px;
         border:1px solid #c9d8e8;
         border-radius:9px;
-        padding:7px 5px;
+        padding:8px 12px;
         background:#f7fbff;
         color:#153f70;
         font-size:11px;
         font-weight:900;
         line-height:1.22;
-        text-align:center;
+        text-align:left;
         cursor:pointer;
         overflow:hidden;
-        display:-webkit-box;
-        -webkit-box-orient:vertical;
-        -webkit-line-clamp:3;
+        display:flex;
       }
 
       .bb-invoice-product-name-button{
-        flex-direction:column;
+        flex-direction:row;
         align-items:center;
-        justify-content:center;
-        gap:4px;
+        justify-content:space-between;
+        gap:12px;
       }
 
       .bb-invoice-product-button-name{
         display:block;
-        width:100%;
+        flex:1;
+        min-width:0;
         overflow:hidden;
         text-overflow:ellipsis;
       }
 
       .bb-invoice-product-button-stock{
         display:block;
-        width:100%;
+        width:auto;
+        white-space:nowrap;
+        text-align:right;
         color:#2f6b46;
         font-size:10px;
         font-weight:900;
@@ -994,14 +995,8 @@
       });
 
       search.addEventListener('keydown',event=>{
-        if(event.key==='ArrowDown'){
-          event.preventDefault();
-          const rows=visibleRows();
-          if(rows.length){
-            activeIndex=Math.max(page,Math.min(activeIndex,page+PAGE_SIZE-1,rows.length-1));
-            focusActiveProduct();
-          }
-          return;
+        if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+          event.preventDefault();moveActive(event.key==='ArrowDown'?1:-1);return;
         }
         if(event.key==='Enter'){
           const active=q('#bbInvoiceDesktopProductButtons .bb-invoice-product-name-button[data-row-index="'+activeIndex+'"]') ||
@@ -1149,7 +1144,7 @@
       const batch=selectedBatch();
       const pool=rawPool();
       const signature=(batch?clean(batch.batchId):'DIRECT')+'|'+
-        pool.map(row=>codeOf(row)+':'+remainingOf(row)).join('|');
+        pool.map(row=>codeOf(row)+':'+remainingOf(row)).join('|')+'|'+(!batch?Array.from(directSaleBalanceMap()).map(([code,row])=>code+':'+num(row.totalAvailable)).join('|'):'');
       if(signature!==lastProductSignature){
         lastProductSignature=signature;
         render();

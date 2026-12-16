@@ -11,6 +11,7 @@ const date=v=>{const m=clean(v).match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[3]+
 const created=v=>{const d=new Date(v);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Phnom_Penh',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}).format(d):'-'};
 const node=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n};
 const button=(txt,fn,cls)=>{const n=node('button',txt,cls||'bbws-button');n.type='button';n.addEventListener('click',fn);return n};
+let scanMode=false,pendingCount=null;
 let kind='',customer=null,rows=[],hasMore=false,busy=false,childBusy=false,epoch=0,owner='',search='',searchTimer=null,frame=null,dirty=false,returnFocus=null;
 function valid(){return !!owner&&owner===account()}
 function setStatus(t){$('bbwsStatus').textContent=t||''}
@@ -41,20 +42,22 @@ function render(){
  if(!guard())return;
  const body=$('bbwsRows');body.replaceChildren();
  const table=node('table'),head=node('thead'),tr=node('tr');
- for(const label of (kind==='recent'?['Invoice / Customer','Created','Invoice date','Payment','Total','Actions']:['Invoice','Invoice date','Due date','Status','Outstanding','Actions']))tr.append(node('th',label));
+ for(const label of (kind==='recent'?['Invoice / Customer','Created','Invoice date','Payment','Total','Scan','Actions']:['Invoice','Invoice date','Due date','Status','Outstanding','Actions']))tr.append(node('th',label));
  head.append(tr);table.append(head);const tb=node('tbody');
  for(const row of rows){
    const line=node('tr'),id=node('td');id.append(node('strong',clean(row.invoiceNo)||row.invoiceId));
    if(kind==='recent')id.append(node('small',clean(row.customer)+' · '+clean(row.locationCode),'bbws-sub'));
    line.append(id);
    for(const val of (kind==='recent'?[created(row.createdAt),date(row.invoiceDate),clean(row.paymentMethod),money(row.grandTotal,row.currency)]:[date(row.invoiceDate),date(row.dueDate),clean(row.arStatus),money(row.outstanding,row.currency)]))line.append(node('td',val));
+   if(kind==='recent')line.append(node('td',row.pendingScan===true?'Pending':'—'));
    const actions=node('td',null,'bbws-actions');actions.append(button('View',()=>openChild(row,'view')));
    if(kind==='recent'&&row.canEdit===true)actions.append(button('Edit',()=>openChild(row,'edit'),'bbws-button bbws-primary'));
    if(kind==='ar'&&row.canReceive===true)actions.append(button('Receive Payment',()=>openChild(row,'pay'),'bbws-button bbws-primary'));
    line.append(actions);tb.append(line);
  }
  table.append(tb);body.append(table);
- if(!rows.length&&!busy)body.append(node('p',kind==='recent'?'No matching personal invoices.':'No outstanding invoices in your authorized locations.','bbws-empty'));
+ if(!rows.length&&!busy)body.append(node('p',kind==='recent'?(scanMode?'No pending scans.':'No matching personal invoices.'):'No outstanding invoices in your authorized locations.','bbws-empty'));
+ $('bbwsScanTabs').hidden=kind!=='recent';$('bbwsAll').classList.toggle('bbws-primary',!scanMode);$('bbwsPending').classList.toggle('bbws-primary',scanMode);$('bbwsPending').textContent='Pending Scan'+(pendingCount===null?'':' ('+pendingCount+')');
  $('bbwsMore').hidden=kind!=='recent'||!hasMore;$('bbwsMore').disabled=busy;
  $('bbwsCount').textContent=rows.length+(kind==='recent'?' personal invoice':' outstanding invoice')+(rows.length===1?'':'s');
 }
@@ -68,14 +71,14 @@ async function load(reset=false){
    let data;
    if(scope==='recent'){
      const last=!reset?rows.at(-1):null;
-     data=await rpc('bb_invoice_workspace_my_list_v1',{p_query:query,p_before:last?.createdAt||null,p_before_id:last?.invoiceId||''});
+     data=await rpc('bb_invoice_workspace_my_list_v2',{p_query:query,p_before:last?.createdAt||null,p_before_id:last?.invoiceId||'',p_pending:scanMode});
    }else data=await rpc('bb_invoice_workspace_customer_ar_v1',{p_customer_id:wanted});
    if(serial!==epoch||owner!==who||!valid()||kind!==scope||frame||!$('bbwsDialog').open)return;
    if(!data?.success)throw Error('Workspace data was not returned.');
    if(scope==='recent'){
      if(!Array.isArray(data.invoices))throw Error('Personal invoice data was not returned.');
      const seen=new Set(rows.map(r=>r.invoiceId));for(const row of data.invoices)if(!seen.has(row.invoiceId)){seen.add(row.invoiceId);rows.push(row);}
-     hasMore=data.hasMore===true;
+     hasMore=data.hasMore===true;pendingCount=Number(data.pendingCount)||0;
    }else{
      if(data.customerId!==wanted||!Array.isArray(data.receivables)||data.receivables.some(r=>r.customerId!==wanted))throw Error('Customer scope mismatch.');
      rows=data.receivables;hasMore=false;
@@ -90,7 +93,7 @@ function open(mode){
  if($('bbwsDialog').open)return;
  owner=account();if(!owner)return alert('Please sign in to BIG BROTHER.');
  customer=mode==='ar'?chooseCustomer():null;if(mode==='ar'&&!customer)return;
- kind=mode;search='';rows=[];hasMore=false;dirty=false;childBusy=false;frame=null;returnFocus=document.activeElement;
+ kind=mode;scanMode=false;pendingCount=null;search='';rows=[];hasMore=false;dirty=false;childBusy=false;frame=null;returnFocus=document.activeElement;
  $('bbwsSearch').value='';$('bbwsSearch').hidden=mode!=='recent';$('bbwsTotals').hidden=mode!=='ar';
  $('bbwsCustomer').textContent=customer?customer.name+' · '+customer.id:'';$('bbwsUSD').textContent='$0.00';$('bbwsKHR').textContent='៛0';
  $('bbwsDialog').showModal();showList();void load(true);
@@ -136,13 +139,16 @@ function boot(){
  @media print{#bbwsDialog,.bbws-entry{display:none!important}}
  `;document.head.append(style);
  const dialog=node('dialog');dialog.id='bbwsDialog';dialog.className='no-print';
- dialog.innerHTML='<div class="bbws-shell"><div class="bbws-head"><button type="button" class="bbws-button" id="bbwsBack" hidden>Back</button><h2 id="bbwsTitle"></h2><button type="button" class="bbws-button" id="bbwsRefresh">Refresh</button><button type="button" class="bbws-button" id="bbwsClose">Close</button></div><div id="bbwsStatus" role="status"></div><div id="bbwsList"><input id="bbwsSearch" type="search" autocomplete="off" placeholder="Search my invoices by invoice number or customer"><div id="bbwsTotals" hidden><div id="bbwsCustomer"></div><div class="bbws-total">USD outstanding<strong id="bbwsUSD"></strong></div><div class="bbws-total">KHR outstanding<strong id="bbwsKHR"></strong></div></div><div id="bbwsCount"></div><div id="bbwsScroll"><div id="bbwsRows"></div></div><button class="bbws-button" id="bbwsMore" type="button" hidden>Load next 30</button></div><div id="bbwsFrame" hidden></div></div>';
+ dialog.innerHTML='<div class="bbws-shell"><div class="bbws-head"><button type="button" class="bbws-button" id="bbwsBack" hidden>Back</button><h2 id="bbwsTitle"></h2><button type="button" class="bbws-button" id="bbwsRefresh">Refresh</button><button type="button" class="bbws-button" id="bbwsClose">Close</button></div><div id="bbwsStatus" role="status"></div><div id="bbwsList"><div id="bbwsScanTabs" hidden><button type="button" class="bbws-button" id="bbwsAll">All Invoices</button> <button type="button" class="bbws-button" id="bbwsPending">Pending Scan</button></div><input id="bbwsSearch" type="search" autocomplete="off" placeholder="Search my invoices by invoice number or customer"><div id="bbwsTotals" hidden><div id="bbwsCustomer"></div><div class="bbws-total">USD outstanding<strong id="bbwsUSD"></strong></div><div class="bbws-total">KHR outstanding<strong id="bbwsKHR"></strong></div></div><div id="bbwsCount"></div><div id="bbwsScroll"><div id="bbwsRows"></div></div><button class="bbws-button" id="bbwsMore" type="button" hidden>Load next 30</button></div><div id="bbwsFrame" hidden></div></div>';
  document.body.append(dialog);
+ $('bbwsAll').onclick=()=>{scanMode=false;clearTimeout(searchTimer);void load(true);};$('bbwsPending').onclick=()=>{scanMode=true;clearTimeout(searchTimer);void load(true);};
  $('bbwsClose').onclick=close;$('bbwsBack').onclick=showList;$('bbwsRefresh').onclick=()=>load(true);$('bbwsMore').onclick=()=>load(false);
  dialog.addEventListener('cancel',e=>{e.preventDefault();if(!childBusy){if(frame)showList();else close();}});
  $('bbwsSearch').addEventListener('input',()=>{search=clean($('bbwsSearch').value).slice(0,160);clearTimeout(searchTimer);epoch++;busy=false;rows=[];hasMore=false;render();searchTimer=setTimeout(()=>load(true),220);});
  $('bbwsScroll').addEventListener('scroll',()=>{const el=$('bbwsScroll');if(kind==='recent'&&hasMore&&!busy&&el.scrollHeight-el.scrollTop-el.clientHeight<60)void load(false);});
  const syncCustomer=()=>{ar.disabled=!chooseCustomer()};for(const event of ['input','change','click','keyup'])document.addEventListener(event,()=>setTimeout(syncCustomer,0),true);syncCustomer();setInterval(()=>{syncCustomer();if(dialog.open&&!valid()){if(!childBusy)close();else{rows=[];$('bbwsRows').replaceChildren();setStatus('Account changed during save. Do not submit again.');}}},600);window.addEventListener('storage',e=>{if(e.key==='BB_SUPABASE_DEV_SESSION_V1'&&dialog.open&&!valid()&&!childBusy)close();});
+ let lastFocusRefresh=0;
+ window.addEventListener('focus',()=>{if(dialog.open&&valid()&&kind==='recent'&&!frame&&!busy&&Date.now()-lastFocusRefresh>5000){lastFocusRefresh=Date.now();void load(true);}});
  window.addEventListener('message',event=>{
    if(event.origin!==location.origin||!frame||event.source!==frame.el.contentWindow||!valid())return;
    const msg=event.data;if(!msg||msg.invoiceId!==frame.invoiceId)return;

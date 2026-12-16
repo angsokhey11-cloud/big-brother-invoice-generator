@@ -572,6 +572,7 @@
   ----------------------------- */
   window.loadNextInvoiceNumber = async function loadNextInvoiceNumberSupabase() {
     const input = document.getElementById('invoiceNumber');
+    const batchAtRequest=document.getElementById('batchNumber')?.value||'';
     const manualInvoiceNo = bbManualInvoiceSequenceNo();
 
     if (manualInvoiceNo) {
@@ -584,9 +585,11 @@
     try {
       const data = await bbRpc('bb_sales_next_invoice_no');
       if (!data?.success || !data.invoiceNo) throw new Error('Could not get the next Invoice No.');
+      if((document.getElementById('batchNumber')?.value||'')!==batchAtRequest)return;
       setInvoiceNumber(data.invoiceNo);
       return data.invoiceNo;
     } catch (error) {
+      if((document.getElementById('batchNumber')?.value||'')!==batchAtRequest)return;
       if (input) input.value = 'Unavailable';
       bbShowDatabaseError(error);
       throw error;
@@ -1371,6 +1374,7 @@
           ' The original draft has changed. Reopen the original invoice or have an admin reconcile it first.');
       }
     }
+    if(!pending)await window.BBInvoiceRangeDetectorV1?.verifyNewSave?.(invoicePayload);
     const invoiceId=pending?.invoiceId||invoicePayload.invoiceId;
     if(!invoiceId)throw new Error('Missing invoice ID. Invoice not sent.');
     invoicePayload.invoiceId=invoiceId;
@@ -1746,7 +1750,7 @@
       const data=await bbRpc('bb_sales_batch_next_invoice_no',{p_batch_id:batch});
       if(request!==seqRequest||seqBatch.value!==batch)return;
       if(!data?.success||!data.invoiceNo)throw Error('Batch invoice number unavailable');
-      seqInput.value=data.invoiceNo;lockSequence();
+      if(!window.BBInvoiceRangeDetectorV1?.hasActiveRange())seqInput.value=data.invoiceNo;lockSequence();
       const datePicker=document.getElementById('invoiceDate');
       if(datePicker&&data.invoiceDate){datePicker.value=data.invoiceDate;updateInvoiceDate(false);}
     }catch(e){if(request===seqRequest){seqInput.value='Unavailable';bbShowDatabaseError(e);}}
@@ -1768,6 +1772,7 @@
       locationCode:String(customer.locationCode||'').trim()
     };
   };
+  window.bbInvoiceHasPendingSave=()=>!!bbReadPendingInvoice();
   window.BBInvoiceBankRpc = bbRpc;
   window.BBInvoiceBankAuthToken = () => String(bbReadSession()?.access_token || '');
 })();

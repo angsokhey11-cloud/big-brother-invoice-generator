@@ -5,21 +5,65 @@
 (function(){
 'use strict';
 
-const BUILD='20261210-exact-skip1';
+const BUILD='20261217-batch-reset2';
 const STORAGE_KEY='BB_DESKTOP_INVOICE_RANGE_V1';
 const $=id=>document.getElementById(id);
+const batch=()=>String($('batchNumber')?.value||'').trim();
+const account=()=>{try{return String(JSON.parse(localStorage.getItem('BB_SUPABASE_DEV_SESSION_V1')||'null')?.user?.id||'')}catch(_){return ''}};
+const scope=()=>account()&&batch()?STORAGE_KEY+'_'+account()+'_'+batch():null;
+let activeScope=null,used=new Set(),serial=0,ready=false,timer=0;
+function pendingSave(){return window.bbInvoiceSaving===true||window.bbInvoiceHasPendingSave?.()===true}
+function hasDraftRange(){return ['bbInvoiceRangeStart','bbInvoiceRangeEnd','bbInvoiceRangeSkip'].some(id=>String($(id)?.value||'').trim())}
+function fields(v){for(const [id,key] of [['bbInvoiceRangeStart','start'],['bbInvoiceRangeEnd','end'],['bbInvoiceRangeSkip','skip']])if($(id))$(id).value=v[key]||''}
+function numberValue(n){return 'INV-'+String(n).padStart(cleanDigits($('bbInvoiceRangeStart')?.value).length,'0')}
+function setRangeNumber(n){const input=$('invoiceNumber');if(!input)return;input.dataset.bbInvoiceRangeComplete=n==null?'1':'';input.value=n==null?'Range Complete':numberValue(n);input.title=n==null?'Invoice range completed. Set a new paper invoice range.':'';}
+function invalidate(){serial++;ready=false;used=new Set();clearTimeout(timer)}
+function firstAvailable(b,from=b.start){const skips=skippedSet(b);for(let n=from;n<=b.end;n++)if(!skips.has(n)&&!used.has(n))return n;return null}
+async function resolveRange(){
+ if(pendingSave())return;
+ const b=bounds(),key=scope(),input=$('invoiceNumber'),token=++serial;
+ ready=false;
+ if(!key||!b||skipDetails(b).invalid.length||b.end-b.start>100000){if(input&&key&&hasDraftRange())input.value='Unavailable';return;}
+ if(!input)return;
+ input.dataset.bbInvoiceRangeComplete='';input.value='Loading...';
+ try{
+  const data=await window.BBInvoiceBankRpc('bb_invoice_range_used_v2',{p_batch_id:batch(),p_start:b.start,p_end:b.end});
+  if(token!==serial||key!==scope())return;
+  if(!data?.success||!Array.isArray(data.used))throw Error('Range verification unavailable');
+  used=new Set(data.used.map(Number));ready=true;setRangeNumber(firstAvailable(b));
+ }catch(error){if(token===serial&&key===scope()){input.value='Unavailable';$('bbInvoiceRangeResult').title=String(error?.message||error);}}
+}
+function scheduleRange(){if(pendingSave()){fields(read());updateSummary();return;}invalidate();updateSummary();if(scope()&&hasDraftRange()){const input=$('invoiceNumber');if(input){input.dataset.bbInvoiceRangeComplete='';input.value='Loading...';}timer=setTimeout(resolveRange,220)}}
+function syncBatch(){
+ const key=scope();for(const id of ['bbInvoiceRangeStart','bbInvoiceRangeEnd','bbInvoiceRangeSkip','bbInvoiceRangeReset'])if($(id))$(id).disabled=!key;
+ if(key===activeScope)return;
+ invalidate();activeScope=key;fields(key?read():{});const input=$('invoiceNumber');if(input)input.dataset.bbInvoiceRangeComplete='';updateSummary();
+ if(key&&bounds()&&!pendingSave()){if(input)input.value='Loading...';timer=setTimeout(resolveRange,220);}
+}
+async function resetRange(){
+ if(pendingSave()){alert('Complete or verify the pending invoice before resetting its range.');return;}
+ invalidate();fields({});const key=scope();if(key)try{localStorage.removeItem(key)}catch(_){}
+ const input=$('invoiceNumber');if(input){input.dataset.bbInvoiceRangeComplete='';input.title='';}
+ window.bbClearManualInvoiceSequence?.();updateSummary();
+ if(batch()&&account()){
+  const token=serial,id=batch();if(input)input.value='Loading...';
+  try{const d=await window.BBInvoiceBankRpc('bb_sales_batch_next_invoice_no',{p_batch_id:id});if(token===serial&&id===batch()&&input)input.value=d?.success&&d.invoiceNo?d.invoiceNo:'Unavailable';}
+  catch(_){if(token===serial&&input)input.value='Unavailable';}
+ }
+ $('bbInvoiceRangeStart')?.focus();
+}
 
 function cleanDigits(v){return String(v??'').replace(/\D/g,'')}
 
 function read(){
   try{
-    const v=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null');
+    const v=JSON.parse(localStorage.getItem(scope()||STORAGE_KEY)||'null');
     return v&&typeof v==='object'?migrateSaved(v):{start:'',end:'',skip:'',skipMode:'exact'};
   }catch(_){return {start:'',end:'',skip:''}}
 }
 function save(){
   try{
-    localStorage.setItem(STORAGE_KEY,JSON.stringify({
+    localStorage.setItem(scope()||STORAGE_KEY,JSON.stringify({
       start:$('bbInvoiceRangeStart')?.value||'',
       end:$('bbInvoiceRangeEnd')?.value||'',
       skip:$('bbInvoiceRangeSkip')?.value||'',
@@ -84,12 +128,12 @@ function updateSummary(){
   if(!b){
     skipInput?.removeAttribute('aria-invalid');
     if(skipInput)skipInput.title='Enter actual invoice numbers separated by commas.';
-    out.value='Set range';
+    out.value=scope()?(hasDraftRange()?'Enter a valid range':'Set range'):'Select batch';
     out.title='Enter Start Invoice and End Invoice';
-    save();
+    if(scope())save();
 
     const invoiceInput=$('invoiceNumber');
-    if(invoiceInput && String(invoiceInput.value||'').trim()==='Range Complete'){
+    if(!batch() && invoiceInput && String(invoiceInput.value||'').trim()==='Range Complete'){
       invoiceInput.dataset.bbInvoiceRangeComplete='';
       invoiceInput.title='';
       try{
@@ -115,7 +159,7 @@ function updateSummary(){
   const usable=Math.max(0,total-skips.size);
   out.value=total+' total · '+skips.size+' skip · '+usable+' usable'+(invalid.length?' · '+invalid.length+' invalid':'');
   out.title=b.start+'–'+b.end+' · '+usable+' usable invoice'+(usable===1?'':'s')+(invalid.length?' · Invalid: '+invalid.join(', '):'');
-  save();
+  if(scope())save();
 }
 
 function numericPart(invoiceNo){
@@ -136,7 +180,7 @@ function nextAllowed(invoiceNo){
   // Only take over numbering when current invoice belongs to this paper range.
   if(p.number<b.start||p.number>b.end)return null;
 
-  while(n<=b.end&&skips.has(n))n++;
+  while(n<=b.end&&(skips.has(n)||used.has(n)))n++;
   if(n>b.end)return {done:true};
 
   return {
@@ -164,7 +208,7 @@ function installIncrementGuard(){
   if(typeof original!=='function'||original.__bbInvoiceRangeWrapped)return;
 
   const wrapped=function bbInvoiceRangeIncrement(invoiceNo){
-    const next=nextAllowed(invoiceNo);
+    const next=scope()&&bounds()?(!ready?{done:true}:nextAllowed(invoiceNo)):null;
     if(next?.done){
       const input=$('invoiceNumber');
       if(input)input.dataset.bbInvoiceRangeComplete='1';
@@ -190,10 +234,10 @@ function installSetGuard(){
     let nextNumber=number;
     const b=bounds();
     const p=numericPart(number);
-    if(b&&p&&p.number>=b.start&&p.number<=b.end&&skippedSet(b).has(p.number)){
+    if(scope()&&b&&ready&&p&&p.number>=b.start&&p.number<=b.end&&(skippedSet(b).has(p.number)||used.has(p.number))){
       let n=p.number;
       const skips=skippedSet(b);
-      while(n<=b.end&&skips.has(n))n++;
+      while(n<=b.end&&(skips.has(n)||used.has(n)))n++;
       if(n<=b.end)nextNumber=p.prefix+String(n).padStart(p.digits.length,'0');
       else nextNumber='Range Complete';
     }
@@ -213,15 +257,7 @@ function installLoadNextGuard(){
     const input=$('invoiceNumber');
     const b=bounds();
     const p=numericPart(input?.value||'');
-
-    if(b&&p&&p.number>=b.start&&p.number>=b.end){
-      if(input){
-        input.value='Range Complete';
-        input.dataset.bbInvoiceRangeComplete='1';
-        input.title='Invoice range completed. Set a new paper invoice range.';
-      }
-      return;
-    }
+    if(scope()&&b){if(ready){if(input?.dataset.bbInvoiceRangeComplete==='1')setRangeNumber(null);return;}return resolveRange();}
 
     return original.apply(this,arguments);
   };
@@ -237,6 +273,11 @@ function installCompleteRangeGuard(){
     const input=$('invoiceNumber');
     const value=String(input?.value||'').trim();
 
+    if(pendingSave())return original.apply(this,arguments);
+    const b=bounds(),p=numericPart(value);
+    if(scope()&&hasDraftRange()&&(!b||!ready||skipDetails(b).invalid.length||!p||p.number<b.start||p.number>b.end||skippedSet(b).has(p.number)||used.has(p.number))){
+      event?.preventDefault?.();event?.stopPropagation?.();alert('Please wait for range verification and use an available invoice number.');return;
+    }
     if(value==='Range Complete'||input?.dataset.bbInvoiceRangeComplete==='1'){
       if(event){
         event.preventDefault?.();
@@ -267,7 +308,7 @@ function installUi(){
   const currency=header?.querySelector('.header-currency');
   if(!header||!title||!currency||$('bbInvoiceRangeDetector'))return !!$('bbInvoiceRangeDetector');
 
-  const saved=read();
+  const saved=scope()?read():{start:'',end:'',skip:''};
   const box=document.createElement('div');
   box.id='bbInvoiceRangeDetector';
   box.className='no-print';
@@ -275,21 +316,24 @@ function installUi(){
     '<div class="bb-range-field"><label for="bbInvoiceRangeStart">Start</label><input id="bbInvoiceRangeStart" inputmode="numeric" placeholder="4001" value="'+escapeHtml(saved.start)+'"></div>'+
     '<div class="bb-range-field"><label for="bbInvoiceRangeEnd">End</label><input id="bbInvoiceRangeEnd" inputmode="numeric" placeholder="4050" value="'+escapeHtml(saved.end)+'"></div>'+
     '<div class="bb-range-field bb-range-skip"><label for="bbInvoiceRangeSkip">Skip Invoice No.</label><input id="bbInvoiceRangeSkip" inputmode="text" placeholder="4005, 4010, 4015" value="'+escapeHtml(saved.skip)+'"></div>'+
-    '<div class="bb-range-field bb-range-result"><label for="bbInvoiceRangeResult">Invoice Range</label><input id="bbInvoiceRangeResult" readonly value="Set range"></div>';
+    '<div class="bb-range-field bb-range-result"><label for="bbInvoiceRangeResult">Invoice Range</label><input id="bbInvoiceRangeResult" readonly value="Set range"></div><button type="button" id="bbInvoiceRangeReset">↻ Reset Range</button>';
 
   header.insertBefore(box,currency);
 
   ['bbInvoiceRangeStart','bbInvoiceRangeEnd','bbInvoiceRangeSkip'].forEach(id=>{
     $(id)?.addEventListener('input',()=>{
-      updateSummary();
+      scheduleRange();
       warnCurrent();
     });
     $(id)?.addEventListener('change',()=>{
-      updateSummary();
+      scheduleRange();
       warnCurrent();
     });
   });
 
+  $('bbInvoiceRangeReset').addEventListener('click',resetRange);
+  $('batchNumber')?.addEventListener('change',syncBatch);
+  activeScope=null;syncBatch();
   $('invoiceNumber')?.addEventListener('input',warnCurrent);
   updateSummary();
   warnCurrent();
@@ -307,17 +351,21 @@ function installStyle(){
   const style=document.createElement('style');
   style.id='bbInvoiceRangeDetectorStyle';
   style.textContent=`
+    #bbInvoiceRangeReset{border:1px solid #c5d3e2;border-radius:8px;background:#fff;color:#174a91;font-size:11px;font-weight:700;min-height:34px;padding:4px 8px;white-space:nowrap}
+    #bbInvoiceRangeDetector{display:flex;flex-wrap:wrap;gap:7px;align-items:end}
+    #bbInvoiceRangeDetector .bb-range-field{flex:1 1 88px;min-width:0}
+    #bbInvoiceRangeDetector .bb-range-result{flex:1 1 150px}
     @media (min-width:901px){
       .header-main{
         display:grid!important;
-        grid-template-columns:minmax(190px,auto) minmax(500px,1fr) auto!important;
+        grid-template-columns:minmax(0,auto) minmax(0,1fr) auto!important;
         gap:14px!important;
         align-items:end!important;
       }
       .header-main h1{min-width:190px!important;align-self:center!important}
       #bbInvoiceRangeDetector{
-        display:grid;
-        grid-template-columns:minmax(86px,.75fr) minmax(86px,.75fr) minmax(150px,1.25fr) minmax(210px,1.6fr);
+        display:flex;
+        flex-wrap:wrap;
         gap:7px;
         align-items:end;
         min-width:0;
@@ -380,12 +428,25 @@ function boot(){
     installSetGuard();
     installLoadNextGuard();
     installCompleteRangeGuard();
-    warnCurrent();
+    syncBatch();warnCurrent();
     if(tries>=40)clearInterval(timer);
   },250);
 
   window.BB_INVOICE_RANGE_DETECTOR_BUILD=BUILD;
-  window.BBInvoiceRangeDetectorV1={update:updateSummary,nextAllowed};
+  window.BBInvoiceRangeDetectorV1={
+    update:updateSummary,nextAllowed,hasActiveRange:()=>!!scope()&&!!bounds(),
+    async verifyNewSave(payload){
+      if(!scope()||!hasDraftRange())return;
+      const b=bounds(),p=numericPart(payload.invoiceNo),id=batch(),key=scope(),token=serial;
+      if(!b||!ready||!p||String(payload.batchNumber||'')!==id||p.number<b.start||p.number>b.end||skipDetails(b).invalid.length||skippedSet(b).has(p.number))throw Error('Verify the active invoice range before saving.');
+      const data=await window.BBInvoiceBankRpc('bb_invoice_range_used_v2',{p_batch_id:id,p_start:b.start,p_end:b.end});
+      if(token!==serial||key!==scope())throw Error('Batch or range changed before saving. Review the invoice.');
+      if(!data?.success||!Array.isArray(data.used))throw Error('Range verification unavailable.');
+      used=new Set(data.used.map(Number));
+      if(used.has(p.number))throw Error('Invoice number is already used in this batch. Re-enter or refresh the range before saving.');
+    }
+  };
+  window.addEventListener('storage',syncBatch);
 }
 
 if(document.readyState==='loading'){

@@ -6,3 +6,9 @@ assert.ok(s.includes("if(!scanMode)return;scanMode=false"));
 assert.ok(s.includes("if(scanMode)return;scanMode=true"));
 assert.ok(s.includes("if(!busy){clearTimeout(searchTimer);void load(true);}"));
 console.log('PASS Created first, no focus reload, duplicate tab and refresh guards');
+
+assert.ok(s.includes("button('Upload Invoice',()=>openChild(row,'upload')"));
+assert.ok(s.includes("kind==='recent'&&scanMode&&row.pendingScan===true"));
+assert.ok(s.includes("path='/big-brother-real-invoice/index.html';params.set('workspaceInvoiceId',invoiceId)"));
+assert.ok(s.includes("dirty=true;setChildBusy(false);showList()"));
+console.log('PASS targeted Pending Scan upload and one post-success refresh');

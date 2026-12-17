@@ -518,11 +518,10 @@
 
   /* -----------------------------
      Invoice number sequence
-     - Automatic mode: Supabase supplies only the first number for the page.
-       After that, the current number increments locally (+1).
-     - Manual mode: once the user edits Invoice No., that sequence is saved
-       for this signed-in account and continues +1 across future invoices.
-     - Duplicate display Invoice Nos. are allowed; invoice_id stays unique.
+     - Direct Sale: fetch the highest saved direct invoice + 1 on entry/reset.
+       Manual paper numbers do not become a local automatic sequence.
+     - Batch Sale: existing batch sequence and paper-range rules remain.
+     - Duplicate rule: invoice number + customer ID across all sale types.
   ----------------------------- */
   const BB_INVOICE_SEQUENCE_PREFIX = 'BB_INVOICE_SEQUENCE_V1_';
 
@@ -570,9 +569,11 @@
   /* -----------------------------
      Invoice number
   ----------------------------- */
+  let bbDirectSequenceRequest = 0;
   window.loadNextInvoiceNumber = async function loadNextInvoiceNumberSupabase() {
     const input = document.getElementById('invoiceNumber');
     const batchAtRequest=document.getElementById('batchNumber')?.value||'';
+    const request = ++bbDirectSequenceRequest;
     const manualInvoiceNo = bbManualInvoiceSequenceNo();
 
     if (manualInvoiceNo) {
@@ -581,15 +582,18 @@
     }
 
     if (input) input.value = 'Loading...';
+    const stillCurrent = () => request===bbDirectSequenceRequest &&
+      (document.getElementById('batchNumber')?.value||'')===batchAtRequest &&
+      (!input || input.value==='Loading...');
 
     try {
       const data = await bbRpc('bb_sales_next_invoice_no');
       if (!data?.success || !data.invoiceNo) throw new Error('Could not get the next Invoice No.');
-      if((document.getElementById('batchNumber')?.value||'')!==batchAtRequest)return;
+      if(!stillCurrent())return;
       setInvoiceNumber(data.invoiceNo);
       return data.invoiceNo;
     } catch (error) {
-      if((document.getElementById('batchNumber')?.value||'')!==batchAtRequest)return;
+      if(!stillCurrent())return;
       if (input) input.value = 'Unavailable';
       bbShowDatabaseError(error);
       throw error;
@@ -1181,6 +1185,7 @@
       ''
     ).trim();
 
+    if (!customerId) throw new Error('Please select an exact Customer from the Customer list before completing the invoice.');
     return bbRpc(
       'bb_sales_check_invoice_customer',
       {
@@ -1463,6 +1468,14 @@
   /* -----------------------------
      Keep invoice number authoritative after clear/save
   ----------------------------- */
+  // Both legacy reset paths call incrementInvoiceNumber then fall back to
+  // loadNextInvoiceNumber when it returns empty. Preserve batch increments;
+  // direct sales always reload the server's highest saved number.
+  const bbOriginalInvoiceIncrement = window.incrementInvoiceNumber;
+  window.incrementInvoiceNumber = function(invoiceNo) {
+    if (!document.getElementById('batchNumber')?.value) return '';
+    return bbOriginalInvoiceIncrement.apply(this,arguments);
+  };
   const bbOriginalClearAfterSave = window.clearAllAfterSuccessfulSave;
   window.clearAllAfterSuccessfulSave = function clearAllAfterSuccessfulSaveSupabase() {
     const manualSequence = bbReadInvoiceSequence();
@@ -1479,12 +1492,8 @@
     bbGlobalCustomers = [];
 
     /*
-     * The legacy clear already increments the number currently on screen.
-     * Do NOT query the database again here.
-     *
-     * Example:
-     *   user enters 1000 -> completes -> next stays 1001
-     *   automatic INV-3462 -> completes -> next stays INV-3463
+     * The direct reset uses the server sequence, even after a lower manual
+     * paper number. Batch mode keeps the existing local/range increment.
      */
     try {
       bbOriginalClearAfterSave();
@@ -1729,7 +1738,7 @@
   const seqBatch=document.getElementById('batchNumber');
   function lockSequence(){
     if(!seqInput)return;
-    const locked=!seqBatch?.value;
+    const locked=false; // Direct Sale and Batch Sale numbers are editable.
     seqInput.readOnly=locked;
     seqInput.tabIndex=locked?-1:0;
     seqInput.style.pointerEvents=locked?'none':'';
@@ -1738,11 +1747,11 @@
     seqInput.setAttribute('aria-disabled',String(locked));
     if(locked&&document.activeElement===seqInput)seqInput.blur();
   }
-  seqInput?.addEventListener('focus',()=>{if(!seqBatch?.value)seqInput.blur();});
   lockSequence();
   let seqRequest=0;
   seqBatch?.addEventListener('change',async()=>{
     lockSequence();
+    ++bbDirectSequenceRequest; // Ignore suggestions from a previous sale mode.
     const batch=seqBatch.value, request=++seqRequest;
     if(!batch){setTodayDate();updateInvoiceDate(false);await window.loadNextInvoiceNumber().catch(()=>{});return;}
     seqInput.value='Loading...';seqInput.readOnly=true;
@@ -1756,7 +1765,7 @@
     }catch(e){if(request===seqRequest){seqInput.value='Unavailable';bbShowDatabaseError(e);}}
   });
   seqInput?.addEventListener('input',()=>{
-    if(!seqBatch?.value)return;
+    ++bbDirectSequenceRequest; // A user edit wins over an outstanding suggestion.
     const raw=seqInput.value.replace(/^INV-/i,'');
     seqInput.value='INV-'+raw.replace(/[๐-๙០-៩]/g,d=>String(d.charCodeAt(0)-(d.charCodeAt(0)>=0x17e0?0x17e0:0x0e50))).replace(/[^0-9]/g,'');
   });

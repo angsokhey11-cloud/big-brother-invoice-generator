@@ -69,7 +69,25 @@ function context(){
  const over=tx&&Number.isFinite(debit)&&debit>available+(from==='KHR'?0.5:0.005);
  return {from,to,r,actual,tx,available,converted,method,total,planned,debit,remaining,over,mismatch};
 }
+// A split remainder is only a proposed invoice-currency allocation. It
+// must not exceed the entered transfer or this customer's registered balance.
+window.BBInvoiceBankBalanceSuggestionV1=function(amount){
+ const c=context();
+ if(c.method!=='Cash + Bank'||!(amount>0)||c.mismatch)return {allowed:false};
+ const actualInput=$('bbActualBankAmount');
+ const supplied=String(actualInput?.value??'').trim()!=='';
+ if(supplied&&(!(c.actual>0)||!Number.isFinite(c.actual)))return {allowed:false};
+ if(c.from!==c.to&&!(c.r>1))return {allowed:false};
+ let cap=Infinity;
+ if(supplied)cap=Math.min(cap,equivalent(c.actual,c.from,c.to,c.r));
+ if(c.tx)cap=Math.min(cap,equivalent(c.available,c.from,c.to,c.r));
+ if(cap!==Infinity&&(!Number.isFinite(cap)||amount>safeFloor(cap,c.to)+1e-8))return {allowed:false};
+ return {allowed:true,unconfirmed:!c.tx&&!supplied};
+};
 function update(){
+ try{renderEquivalent();}finally{window.BBInvoicePaymentBalanceRefreshV1?.();}
+}
+function renderEquivalent(){
  ensure();
  const panel=$('bbInvoiceBankEquivalentV1');if(!panel)return;
  const c=context(),{from,to,r,actual,tx,available,converted,method,total,planned,debit,remaining,over,mismatch}=c;
@@ -105,9 +123,13 @@ function update(){
   info.textContent='No registered transfer selected. This is an entered bank amount; a registered remaining balance is not confirmed.';
  }
  if(method==='Bank'){
-  if(tx&&!over&&!mismatch&&!bankEnough){
+  const availableForInvoice=tx?Math.min(value,converted):value;
+  const gap=Math.max(0,total-safeFloor(availableForInvoice,to));
+  if(Number.isFinite(gap)&&gap>(to==='KHR'?0.5:0.005)){
    info.style.color='#b42318';
-   info.textContent+=' ⚠ Bank amount is insufficient for the full invoice.';
+   info.textContent+=' · Remaining to cover invoice: '+money(gap,to)+'.';
+  }else if(!over&&!mismatch&&bankEnough){
+   info.textContent+=' · Entered bank amount covers invoice total.';
   }
   button.style.display='none';
  }else{
@@ -159,6 +181,16 @@ document.addEventListener('change',event=>{
  if(['bbActualBankCurrency','currency','exchangeRate','exchangeRateInput'].includes(event.target?.id))syncBank();
  else if(event.target?.id==='paymentMethod')update();
 });
+// Recalculate bank coverage whenever quantity, price, discount or total
+// changes, including programmatic edits through the existing calculate().
+const previousCalculate=window.calculate;
+if(typeof previousCalculate==='function'){
+ window.calculate=function(){
+  const result=previousCalculate.apply(this,arguments);
+  update();
+  return result;
+ };
+}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',update,{once:true});else update();
 setTimeout(update,350);
 })();

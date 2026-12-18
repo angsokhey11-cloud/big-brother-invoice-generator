@@ -16,6 +16,7 @@ let availableLoadSeq=0;
 let availableTimer=null;
 let appliedWallet=null, walletDialog=null, walletApplying=false;
 window.BB_MULTI_BANK_SAVE_ENABLED=true;
+window.BB_UNIFIED_BANK_SELECTOR=true;
 // Invoice Generator staff restriction: receipt date must be >= sale date.
 // Server trigger enforces it even if the client has a stale cached balance.
 function receivedISO(row){
@@ -155,6 +156,7 @@ function walletSnapshot(){
  if(!appliedWallet)return null;
  if(appliedWallet.context!==currentContext())throw Error('Bank selection context changed. Choose the registered payments again.');
  const rows=sortedRows();
+ if(availableCustomerId!==clean(window.bbGetSelectedCustomerForBank?.()?.customerId))throw Error('Customer bank selection changed. Select again.');
  for(const item of appliedWallet.items){
   const tx=rows.find(x=>clean(x.transaction_id)===item.id);
   if(!tx||clean(tx.currency).toUpperCase()!==item.currency||bankUnits(item.amount,item.currency)>bankUnits(tx.remaining_amount,item.currency))
@@ -162,6 +164,7 @@ function walletSnapshot(){
  }
  return appliedWallet;
 }
+window.BBInvoiceAppliedMultiBank=()=>!!appliedWallet&&appliedWallet.items.length>1;
 window.BBInvoiceMultiSourceSelection=function(){
  const v=walletSnapshot();if(!v||v.items.length<2)return null;
  if(!multiMethod())throw Error('Multiple bank payments require Bank or Partially Paid in Bank.');
@@ -173,6 +176,12 @@ function renderAvailablePayments(){
  const box=$('bbRegisteredPayments');if(!box)return;
  if(appliedWallet&&appliedWallet.context!==currentContext())invalidateWallet('wallet-context-changed');
  const count=sortedRows().length;
+ const multi=!!appliedWallet&&appliedWallet.items.length>1;
+ const actual=$('bbActualBankAmount'),cur=$('bbActualBankCurrency');
+ if(actual)actual.readOnly=multi;
+ if(cur)cur.disabled=multi;
+ const equivalent=$('bbInvoiceBankEquivalentV1');if(equivalent)equivalent.style.display=multi?'none':'';
+ const tx=$('transactionId');if(tx)tx.readOnly=multi||!adminMayTypeManualId;
  box.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><div style="font-size:13px;font-weight:900;color:#17457a">Registered bank payments</div><div style="font-size:11px;color:#61768c">'+(!availableCustomerId?'Choose a customer':count+' available transfer'+(count===1?'':'s'))+'</div></div><button type="button" id="bbOpenWallet" style="border:0;border-radius:8px;padding:8px 11px;background:#174979;color:#fff;font-weight:800" '+(!count&&!appliedWallet?'disabled':'')+'>Select Bank Payments</button></div>'+
  (appliedWallet?'<div style="margin-top:8px;font-size:12px;color:#17613d;font-weight:700">'+appliedWallet.items.length+' selected · '+htmlEscape(totalSelected(appliedWallet))+' <button type="button" id="bbWalletUndo" style="background:none;border:0;text-decoration:underline;color:inherit;font-size:11px">Clear</button></div>':'')+
  (!count&&availableCustomerId&&customerCachedRows(availableCustomerId).length&&!adminMayTypeManualId?'<div style="font-size:11px;margin-top:5px;color:#8a4a00">No eligible receipts for this sale date. Ask Admin to use older balances.</div>':'');
@@ -201,11 +210,11 @@ function openWallet(){
   if(items.length>30)throw Error('Select no more than 30 transfers.');
   if(items.length>1&&(!multiMethod()||items.some(x=>x.currency!==cur)))throw Error('Multiple transfers must match the invoice currency and use Bank or Partially Paid in Bank.');
   if(items.length&&items.every(x=>x.currency===cur)){
-   const total=items.reduce((n,x)=>n+bankUnits(x.amount,cur),0),need=Math.round(invoiceTotal()*scale),gap=need-total;
+   const total=items.reduce((n,x)=>n+bankUnits(x.amount,cur),0),need=Math.round((method()==='Cash + Bank'?Math.max(0,invoiceTotal()-Number($('splitCashAmount')?.value||0)):invoiceTotal())*scale),gap=need-total;
    summary.textContent=items.length+' selected · '+bankMoney(major(total,cur),cur)+' · '+(gap<0?'Exceeds invoice: ':'Remaining: ')+bankMoney(major(Math.abs(gap),cur),cur);
    if(gap<0)throw Error('Selected amount exceeds invoice total.');
-   if(items.length>1&&method()==='Bank'&&gap!==0)throw Error('Bank payment must cover the whole invoice; use Partially Paid in Bank for a partial payment.');
-   if(items.length>1&&method()==='Partially Paid in Bank'&&gap<=0)throw Error('Partial payment must leave an outstanding balance.');
+   if(method()==='Bank'&&gap!==0)throw Error('Bank payment must cover the whole invoice; use Partially Paid in Bank for a partial payment.');
+   if(method()==='Partially Paid in Bank'&&gap<=0)throw Error('Partial payment must leave an outstanding balance.');
   }else summary.textContent=items.length?items.length+' selected · '+bankMoney(items[0].amount,items[0].currency)+' · Use the existing currency equivalent after applying.':'No transfers selected';
   return items;
  }
@@ -220,7 +229,7 @@ function openWallet(){
    if(!el.checked){draft.delete(id);redraw();return}
    if(!multiMethod()||c!==cur||[...draft.keys()].some(key=>clean(rows.find(r=>clean(r.transaction_id)===key)?.currency).toUpperCase()!==cur))draft.clear();
    const used=[...draft.entries()].reduce((n,[key,v])=>{try{return n+bankUnits(v,cur)}catch{return n}},0);
-   const cap=bankUnits(tx.remaining_amount,c),need=Math.max(0,Math.round(invoiceTotal()*scale)-used);
+   const cap=bankUnits(tx.remaining_amount,c),need=Math.max(0,Math.round((method()==='Cash + Bank'?Math.max(0,invoiceTotal()-Number($('splitCashAmount')?.value||0)):invoiceTotal())*scale)-used);
    draft.set(id,fixed(major(c===cur&&need>0?Math.min(cap,need):cap,c),c));redraw();
   });
   list.querySelectorAll('[data-amount]').forEach(el=>el.oninput=()=>{draft.set(clean(rows[Number(el.dataset.amount)].transaction_id),el.value);update()});update();
@@ -355,8 +364,8 @@ async function installManualIdLock(){
   adminMayTypeManualId=false;
   console.warn('Admin ID permission check unavailable; keep manual field locked.',err);
  }
- tx.readOnly=!adminMayTypeManualId;
- tx.setAttribute('aria-readonly',String(!adminMayTypeManualId));
+ tx.readOnly=!!window.BBInvoiceAppliedMultiBank?.()||!adminMayTypeManualId;
+ tx.setAttribute('aria-readonly',String(tx.readOnly));
  refreshSaleEligibility();
  if(adminMayTypeManualId){
   tx.placeholder='Enter new Transaction ID or select payments';
@@ -446,7 +455,7 @@ function installSave(){
   // payments; keep it unchanged for all ordinary payments.
   const selected=walletSnapshot();
   const wallet=window.BBInvoiceMultiSourceSelection?.();
-  if(selected?.items.length===1){const item=selected.items[0];if(clean(invoice?.transactionId)!==item.id)throw Error('Selected transaction changed. Select again.');}
+  if(selected?.items.length===1){const item=selected.items[0];if(clean(invoice?.transactionId)!==item.id)throw Error('Selected transaction changed. Select again.');if(clean($('bbActualBankCurrency')?.value)!==item.currency||bankUnits($('bbActualBankAmount')?.value,item.currency)!==bankUnits(item.amount,item.currency))throw Error('Selected bank amount changed. Apply the selection again.');}
   const multiBank=wallet?.settlement_sources?.length>=2;
   if(multiBank&&window.BB_MULTI_BANK_SAVE_ENABLED!==true)
     throw new Error('Multi-bank payment saving has not been enabled.');

@@ -90,6 +90,7 @@ function update(){
 function renderEquivalent(){
  ensure();
  const panel=$('bbInvoiceBankEquivalentV1');if(!panel)return;
+ if(window.BBInvoiceAppliedMultiBank?.()){panel.style.display='none';return;}
  const c=context(),{from,to,r,actual,tx,available,converted,method,total,planned,debit,remaining,over,mismatch}=c;
  const enabled=['Cash + Bank','Bank','Partially Paid in Bank'].includes(method);
  panel.style.display=enabled?'':'none';

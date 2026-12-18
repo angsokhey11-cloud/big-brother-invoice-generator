@@ -166,7 +166,7 @@ function walletSnapshot(){
 }
 window.BBInvoiceAppliedMultiBank=()=>!!appliedWallet&&appliedWallet.items.length>1;
 window.BBInvoiceMultiSourceSelection=function(){
- if(walletDialog)throw Error('Apply or close the bank payment selector before saving.');
+ if(walletDialog?.dataset.dirty==='true')throw Error('Apply or cancel the registered bank payment changes before saving.');
  const v=walletSnapshot();if(!v||v.items.length<2)return null;
  if(!multiMethod())throw Error('Multiple bank payments require Bank or Partially Paid in Bank.');
  if(v.items.some(x=>x.currency!==invoiceCur()))throw Error('Selected bank currency does not match invoice.');
@@ -185,7 +185,7 @@ function updateWalletBalance(){
 const previousWalletCalculate=window.calculate;
 if(typeof previousWalletCalculate==='function')window.calculate=function(){const result=previousWalletCalculate.apply(this,arguments);updateWalletBalance();return result;};
 function renderAvailablePayments(){
- const box=$('bbRegisteredPayments');if(!box)return;
+ const box=$('bbRegisteredPayments');if(!box||walletApplying)return;
  if(appliedWallet&&appliedWallet.context!==currentContext())invalidateWallet('wallet-context-changed');
  const count=sortedRows().length;
  const multi=!!appliedWallet&&appliedWallet.items.length>1;
@@ -196,21 +196,26 @@ function renderAvailablePayments(){
  const equivalent=$('bbInvoiceBankEquivalentV1');if(equivalent)equivalent.style.display=multi?'none':'';
  const tx=$('transactionId');if(tx)tx.readOnly=multi||!adminMayTypeManualId;
  const txRow=$('transactionIdRow');if(txRow&&['Bank','Partially Paid in Bank','Cash + Bank'].includes(method()))txRow.style.display=multi?'none':'';
- box.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><div style="font-size:13px;font-weight:900;color:#17457a">Registered bank payments</div><div style="font-size:11px;color:#61768c">'+(!availableCustomerId?'Choose a customer':count+' available transfer'+(count===1?'':'s'))+'</div></div><button type="button" id="bbOpenWallet" style="border:0;border-radius:8px;padding:8px 11px;background:#174979;color:#fff;font-weight:800" '+(!count&&!appliedWallet?'disabled':'')+'>Select Bank Payments</button></div>'+
- (appliedWallet?'<div style="margin-top:8px;font-size:12px;color:#17613d;font-weight:700">'+appliedWallet.items.length+' selected · '+htmlEscape(totalSelected(appliedWallet))+' <button type="button" id="bbWalletUndo" style="background:none;border:0;text-decoration:underline;color:inherit;font-size:11px">Clear</button></div><div id="bbWalletBalance" style="font-size:11px;margin-top:3px"></div>':'')+
+ const signature=JSON.stringify([currentContext(),adminMayTypeManualId,sortedRows(),appliedWallet]);
+ if(walletDialog&&box.contains(walletDialog)&&walletDialog.dataset.signature===signature){updateWalletBalance();return;}
+ closeWallet();
+ box.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><b style="font-size:13px;color:#17457a">Registered bank payments</b><small style="color:#61768c">'+(!availableCustomerId?'Choose a customer':count+' available')+'</small></div>'+
+ (appliedWallet?'<div style="margin-top:5px;font-size:12px;color:#17613d;font-weight:700">'+appliedWallet.items.length+' applied · '+htmlEscape(totalSelected(appliedWallet))+' <button type="button" id="bbWalletUndo" style="background:none;border:0;text-decoration:underline;color:inherit;font-size:11px">Clear</button></div><div id="bbWalletBalance" style="font-size:11px;margin-top:3px"></div>':'')+
  (!count&&availableCustomerId&&customerCachedRows(availableCustomerId).length&&!adminMayTypeManualId?'<div style="font-size:11px;margin-top:5px;color:#8a4a00">No eligible receipts for this sale date. Ask Admin to use older balances.</div>':'');
- $('bbOpenWallet')?.addEventListener('click',openWallet);
+ if(count)openWallet(box,signature);
  $('bbWalletUndo')?.addEventListener('click',()=>{const field=method()==='Partially Paid in Bank'?'amountPaid':method()==='Cash + Bank'?'splitBankAmount':'';invalidateWallet('wallet-undo');if(field&&$(field)){$(field).value='0';$(field).dispatchEvent(new Event('input',{bubbles:true}));}clearRegisteredSelection();window.calculate?.();});
  updateWalletBalance();
 }
-function openWallet(){
- if(window.bbInvoiceSaving||walletDialog)return;
+function openWallet(box,signature){
+ if(walletDialog)return;
  const ctx=currentContext(),rows=sortedRows(),draft=new Map();
  if(!rows.length)return;
  if(appliedWallet?.context===ctx)for(const x of appliedWallet.items)if(rows.some(r=>clean(r.transaction_id)===x.id))draft.set(x.id,x.amount);
  const overlay=document.createElement('div');walletDialog=overlay;
- overlay.style.cssText='position:fixed;inset:0;z-index:2147483500;display:flex;align-items:center;justify-content:center;background:#122d4888;padding:12px';
- overlay.innerHTML='<section role="dialog" aria-modal="true" aria-label="Select Bank Payments" style="display:flex;flex-direction:column;width:min(560px,100%);max-height:88dvh;min-height:0;background:white;color:#173d69;border-radius:14px;overflow:hidden;box-shadow:0 16px 60px #142d4855"><div style="padding:15px 16px;border-bottom:1px solid #dce7f2"><div style="display:flex;align-items:center;justify-content:space-between"><b style="font-size:18px">Select Bank Payments</b><button type="button" data-close style="border:0;background:none;font-size:22px;color:#61768c">×</button></div><small>Oldest receipt first · '+(multiMethod()?'Select one or multiple same-currency transfers.':'Cash + Bank: select one transfer.')+'</small><div style="font-size:13px;margin-top:6px">Invoice total: <b>'+bankMoney(invoiceTotal(),invoiceCur())+'</b></div></div><div data-list style="overflow:auto;min-height:0;padding:0 16px"></div><div style="padding:12px 16px;border-top:1px solid #dce7f2"><div data-summary style="font-weight:800;font-size:14px"></div><div data-error style="font-size:12px;color:#b42318;margin:5px 0" aria-live="polite"></div><div style="display:flex;gap:8px"><button type="button" data-clear style="flex:1;padding:10px;border:1px solid #cad8e6;border-radius:8px;background:white;color:#174979">Clear</button><button type="button" data-apply style="flex:2;padding:10px;border:0;border-radius:8px;background:#174979;color:white;font-weight:800">Apply Selection</button></div></div></section>';
+ overlay.dataset.signature=signature;overlay.dataset.dirty='false';
+ overlay.style.cssText='margin-top:7px;color:#173d69;min-width:0';
+ overlay.innerHTML='<div data-list style="max-height:224px;overflow:auto;min-height:0;border-top:1px solid #e3ebf2"></div><div style="padding-top:6px"><div data-summary style="font-weight:800;font-size:12px"></div><div data-error style="font-size:11px;color:#b42318;margin:3px 0" aria-live="polite"></div><div data-actions style="display:none;gap:6px"><button type="button" data-close style="flex:1;padding:5px;border:1px solid #cad8e6;border-radius:6px;background:white;color:#174979">Cancel</button><button type="button" data-apply style="flex:2;padding:5px;border:0;border-radius:6px;background:#174979;color:white;font-weight:800">Apply Selection</button></div></div>';
+ const initial=JSON.stringify([...draft].sort());
  const list=overlay.querySelector('[data-list]'),summary=overlay.querySelector('[data-summary]'),err=overlay.querySelector('[data-error]');
  const cur=invoiceCur(),scale=cur==='KHR'?1:100;
  function selectedItems(){
@@ -233,11 +238,11 @@ function openWallet(){
   }else summary.textContent=items.length?items.length+' selected · '+bankMoney(items[0].amount,items[0].currency)+' · Use the existing currency equivalent after applying.':'No transfers selected';
   return items;
  }
- function update(){try{check();err.textContent='';overlay.querySelector('[data-apply]').disabled=!draft.size}catch(e){err.textContent=e.message;overlay.querySelector('[data-apply]').disabled=true}}
+ function update(){const dirty=JSON.stringify([...draft].sort())!==initial;overlay.dataset.dirty=String(dirty);overlay.querySelector('[data-actions]').style.display=dirty?'flex':'none';try{check();err.textContent='';overlay.querySelector('[data-apply]').disabled=!dirty}catch(e){err.textContent=dirty?e.message:'';overlay.querySelector('[data-apply]').disabled=true}}
  function redraw(){
   list.innerHTML=rows.map((tx,i)=>{
    const id=clean(tx.transaction_id),c=clean(tx.currency).toUpperCase(),checked=draft.has(id);
-   return '<div style="display:grid;grid-template-columns:22px minmax(0,1fr) '+(checked?'104px':'0px')+';align-items:center;gap:9px;border-bottom:1px solid #e3ebf2;padding:11px 0"><input aria-label="Select receipt '+htmlEscape(displayDate(tx))+'" data-choice="'+i+'" type="checkbox" style="width:19px;height:19px;margin:0" '+(checked?'checked':'')+'><div style="min-width:0"><div style="font-size:16px;font-weight:900">'+htmlEscape(displayDate(tx))+'</div><div style="font-size:13px;font-weight:700">'+htmlEscape(bankMoney(tx.remaining_amount,c))+' · '+htmlEscape(tx.bank_name||'Bank')+'</div><div style="font-size:10px;color:#718398;overflow-wrap:anywhere">ID: '+htmlEscape(id)+'</div></div>'+(checked?'<input aria-label="Amount to use" data-amount="'+i+'" inputmode="decimal" type="text" style="box-sizing:border-box;width:104px;padding:7px;border:1px solid #c6d4e6;border-radius:6px" value="'+htmlEscape(draft.get(id))+'">':'')+'</div>';
+   return '<div style="display:grid;grid-template-columns:22px minmax(0,1fr) '+(checked?'104px':'0px')+';align-items:center;gap:6px;border-bottom:1px solid #e3ebf2;padding:5px 0"><input aria-label="Select receipt '+htmlEscape(displayDate(tx))+'" data-choice="'+i+'" type="checkbox" style="width:19px;height:19px;margin:0" '+(checked?'checked':'')+'><div style="min-width:0"><div style="font-size:14px;font-weight:900">'+htmlEscape(displayDate(tx))+'</div><div style="font-size:13px;font-weight:700">'+htmlEscape(bankMoney(tx.remaining_amount,c))+' · '+htmlEscape(tx.bank_name||'Bank')+'</div><div style="font-size:10px;color:#718398;overflow-wrap:anywhere">ID: '+htmlEscape(id)+'</div></div>'+(checked?'<input aria-label="Amount to use" data-amount="'+i+'" inputmode="decimal" type="text" style="box-sizing:border-box;width:104px;padding:7px;border:1px solid #c6d4e6;border-radius:6px" value="'+htmlEscape(draft.get(id))+'">':'')+'</div>';
   }).join('');
   list.querySelectorAll('[data-choice]').forEach(el=>el.onchange=()=>{
    const tx=rows[Number(el.dataset.choice)],id=clean(tx.transaction_id),c=clean(tx.currency).toUpperCase();
@@ -249,15 +254,13 @@ function openWallet(){
   });
   list.querySelectorAll('[data-amount]').forEach(el=>el.oninput=()=>{draft.set(clean(rows[Number(el.dataset.amount)].transaction_id),el.value);update()});update();
  }
- overlay.querySelector('[data-close]').onclick=closeWallet;
- overlay.querySelector('[data-clear]').onclick=()=>{draft.clear();redraw()};
- overlay.onclick=e=>{if(e.target===overlay)closeWallet()};
+ overlay.querySelector('[data-close]').onclick=()=>{closeWallet();renderAvailablePayments()};
  overlay.querySelector('[data-apply]').onclick=()=>{
   try{
    if(ctx!==currentContext())throw Error('Invoice context changed. Reopen the selector.');
    if(window.bbInvoiceSaving)throw Error('Invoice save is in progress.');
    const items=check(),latest=sortedRows();
-   if(!items.length)return;
+   if(!items.length){$('bbWalletUndo')?.click();closeWallet();renderAvailablePayments();return;}
    for(const x of items){const live=latest.find(r=>clean(r.transaction_id)===x.id);if(!live||bankUnits(x.amount,x.currency)>bankUnits(live.remaining_amount,x.currency))throw Error('Bank balance changed. Reopen the selector.')}
    walletApplying=true;
    resetPreviousBankPayment('wallet-apply');
@@ -271,14 +274,14 @@ function openWallet(){
     else $('bbBankEquivalentApply')?.click();
    }else if(method()==='Cash + Bank')$('bbBankEquivalentApply')?.click();
    appliedWallet={context:ctx,items:items.map(({id,currency,amount})=>({id,currency,amount}))};
-   closeWallet();renderAvailablePayments();window.calculate?.();
+   closeWallet();walletApplying=false;renderAvailablePayments();window.calculate?.();
   }catch(e){err.textContent=e.message}finally{walletApplying=false}
  };
- document.body.appendChild(overlay);redraw();
+ box.appendChild(overlay);redraw();
 }
 document.addEventListener('bb:registered-bank-cleared',()=>{if(!walletApplying){invalidateWallet('registered-bank-cleared');renderAvailablePayments()}});
 document.addEventListener('change',e=>{if(['currency','paymentMethod','invoiceDate'].includes(e.target?.id)&&!walletApplying){if(appliedWallet&&appliedWallet.context!==currentContext())invalidateWallet('wallet-context-changed');closeWallet();renderAvailablePayments();}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&walletDialog){e.preventDefault();closeWallet();}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&walletDialog?.dataset.dirty==='true'){e.preventDefault();closeWallet();renderAvailablePayments();}});
 const bankCachePrefix='bb-bank-bulk-v1:';
 function bankIdentity(){
  const token=window.BBInvoiceBankAuthToken?.()||'';

@@ -1235,10 +1235,16 @@
     const customer = bbFindSelectedCustomer();
     payload.customerId = customer?.customerId || bbSelectedCustomerId || '';
     payload.salespersonStaffId = bbSalespersonStaffId();
-    const wallet=bbPilotMultiBankSelection(
-      String(payload.customerId||'').trim(), payload.currency,
-      String(payload.paymentMethod||'').trim()
-    );
+    // The Complete handler and save wrapper validate the applied wallet again.
+    // Keep payload construction safe when a stale selection must be reported
+    // by the existing user-visible validation handler.
+    let wallet=null;
+    try {
+      wallet=bbPilotMultiBankSelection(
+        String(payload.customerId||'').trim(), payload.currency,
+        String(payload.paymentMethod||'').trim()
+      );
+    } catch (_) { /* Fail closed during Complete/save validation. */ }
     if(wallet && String(payload.paymentBank||'').trim() &&
        Number(wallet.selected_total)===Number(payload.amountPaid)){
       // Satisfies any still-cached single-ID UI validator without changing

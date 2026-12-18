@@ -3,7 +3,7 @@
 'use strict';
 const wallet=window.BBMultiSourceWalletPreview;
 // Admin pilot must be explicitly opted in. Hide the unfinished picker from staff.
-if(!wallet || window.BB_MULTI_BANK_SAVE_ENABLED!==true)return;
+if(window.BB_UNIFIED_BANK_SELECTOR || !wallet || window.BB_MULTI_BANK_SAVE_ENABLED!==true)return;
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let rows=[],customer='',currency='USD';
 // Customer identity, not a typed name or the previous Sync Bank response,

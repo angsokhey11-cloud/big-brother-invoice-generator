@@ -265,8 +265,10 @@ function openWallet(box,signature){
  }
  function groupUnits(g){return g.rows.reduce((n,tx)=>n+bankUnits(tx.remaining_amount,g.currency),0);}
  function chosenUnits(g){return g.rows.reduce((n,tx)=>{const id=clean(tx.transaction_id);if(!draft.has(id))return n;try{return n+bankUnits(draft.get(id),g.currency);}catch(_){return n;}},0);}
+ function autoSources(g){return g.rows.filter(tx=>clean(tx.bank_name));}
+ function autoUnits(g){return autoSources(g).reduce((n,tx)=>n+bankUnits(tx.remaining_amount,g.currency),0);}
  function chooseGroup(g,units){
-  const selection=allocateConsolidation(g,units),ids=new Set(g.rows.map(tx=>clean(tx.transaction_id)));
+  const selection=allocateConsolidation({...g,rows:autoSources(g)},units),ids=new Set(g.rows.map(tx=>clean(tx.transaction_id)));
   const other=[...draft].filter(([id])=>!ids.has(id));
   if(selection.size&&other.some(([id])=>clean(rows.find(r=>clean(r.transaction_id)===id)?.currency).toUpperCase()!==cur))throw Error('Clear the other currency selection first.');
   if(selection.size+other.length>30)throw Error('Select no more than 30 transfers.');
@@ -277,12 +279,12 @@ function openWallet(box,signature){
   list.innerHTML=entries.map((entry,i)=>{
    if(entry.tx)return receiptMarkup(entry.tx,rows.indexOf(entry.tx));
    const g=entry,c=g.currency,cap=groupUnits(g),chosen=chosenUnits(g),open=expanded.has(g.key);
-   const selectable=multiMethod()&&c===cur&&g.invoiceCurrency===cur;
+   const selectable=multiMethod()&&c===cur&&g.invoiceCurrency===cur&&autoUnits(g)>0;
    const date=displayDate(g.rows[0]),last=displayDate(g.rows.at(-1));
    const groupLabel='Consolidated '+g.id;
    return '<div data-consolidation-row style="padding:7px 0;border-bottom:1px solid #d7e3ef;background:#f0f6fc"><div style="display:grid;grid-template-columns:22px minmax(0,1fr) '+(chosen&&selectable?'104px':'0px')+';align-items:center;gap:6px">'+
     (selectable?'<input aria-label="Select consolidated '+htmlEscape(g.id)+'" data-group-choice="'+i+'" type="checkbox" style="width:19px;height:19px;margin:0" '+(chosen?'checked':'')+'>':'<span></span>')+
-    '<div style="min-width:0"><div style="font-size:14px;font-weight:900">'+htmlEscape(bankMoney(major(cap,c),c))+'</div><div style="font-size:12px;font-weight:700">'+htmlEscape(groupLabel)+'</div><div style="font-size:10px;color:#61768c">'+htmlEscape(date+(last!==date?' – '+last:''))+' · '+g.rows.length+' eligible receipt(s)</div><button type="button" data-group-toggle="'+i+'" aria-expanded="'+open+'" style="border:0;background:none;color:#174979;text-decoration:underline;font-size:11px;padding:3px 0;cursor:pointer">'+(open?'Hide sources':'View sources ('+g.rows.length+')')+'</button>'+(!selectable?'<div style="font-size:10px;color:#8a4a00">Select an individual source for this payment method or currency.</div>':'')+'</div>'+
+    '<div style="min-width:0"><div style="font-size:14px;font-weight:900">'+htmlEscape(bankMoney(major(cap,c),c))+'</div><div style="font-size:12px;font-weight:700">'+htmlEscape(groupLabel)+'</div><div style="font-size:10px;color:#61768c">'+htmlEscape(date+(last!==date?' – '+last:''))+' · '+g.rows.length+' eligible receipt(s)</div><button type="button" data-group-toggle="'+i+'" aria-expanded="'+open+'" style="border:0;background:none;color:#174979;text-decoration:underline;font-size:11px;padding:3px 0;cursor:pointer">'+(open?'Hide sources':'View sources ('+g.rows.length+')')+'</button>'+(autoUnits(g)<cap?'<div style="font-size:10px;color:#8a4a00">'+htmlEscape(bankMoney(major(autoUnits(g),c),c))+' has recorded bank details. Verify missing banks individually.</div>':'')+(!selectable?'<div style="font-size:10px;color:#8a4a00">Select an individual source for this payment method or currency.</div>':'')+'</div>'+
     (chosen&&selectable?'<input aria-label="Consolidated amount to use" data-group-amount="'+i+'" inputmode="decimal" type="text" style="box-sizing:border-box;width:104px;padding:7px;border:1px solid #c6d4e6;border-radius:6px" value="'+htmlEscape(fixed(major(chosen,c),c))+'">':'')+'</div>'+
     (open?'<div style="padding-left:12px;font-size:10px;color:#61768c">Original receipts included above — not additional balance.'+g.rows.map(tx=>receiptMarkup(tx,rows.indexOf(tx))).join('')+'</div>':'')+'</div>';
   }).join('');
@@ -295,7 +297,7 @@ function openWallet(box,signature){
     const other=[...draft].filter(([id])=>!ids.has(id)).reduce((n,[id,v])=>n+bankUnits(v,cur),0);
     const need=Math.max(0,Math.round(invoiceTotal()*scale)-other);
     if(!need)throw Error('Invoice is already covered. Clear another selection first.');
-    chooseGroup(g,Math.min(groupUnits(g),need));redraw();
+    chooseGroup(g,Math.min(autoUnits(g),need));redraw();
    }catch(e){el.checked=!el.checked;err.textContent=e.message;overlay.querySelector('[data-apply]').disabled=true;}
   });
   list.querySelectorAll('[data-group-amount]').forEach(el=>el.onchange=()=>{

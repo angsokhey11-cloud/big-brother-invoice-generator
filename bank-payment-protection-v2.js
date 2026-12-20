@@ -144,6 +144,26 @@ function sortedRows(){const customer=clean(window.bbGetSelectedCustomerForBank?.
  const ad=receivedISO(a)||'9999-99-99',bd=receivedISO(b)||'9999-99-99';
  return ad.localeCompare(bd)||clean(a.created_at).localeCompare(clean(b.created_at));
 })}
+// Group only the already authorized, sale-date eligible source rows. Never submit a CBG ID as a bank transaction.
+function walletEntries(rows){
+ const out=[],groups=new Map();
+ for(const tx of rows){
+  const id=clean(tx.consolidation_id),c=clean(tx.currency).toUpperCase(),inv=clean(tx.invoice_currency||c).toUpperCase();
+  if(!id){out.push({tx});continue;}
+  const key=JSON.stringify([id,c,inv,Number(tx.approved_exchange_rate||1)]);
+  if(!groups.has(key)){const group={key,id,currency:c,invoiceCurrency:inv,rows:[]};groups.set(key,group);out.push(group);}
+  groups.get(key).rows.push(tx);
+ }
+ return out;
+}
+function allocateConsolidation(group,units){
+ if(!Number.isSafeInteger(units)||units<0)throw Error('Invalid consolidated amount.');
+ const items=new Map();let rest=units;
+ for(const tx of group.rows){const cap=bankUnits(tx.remaining_amount,group.currency),take=Math.min(rest,cap);if(take>0)items.set(clean(tx.transaction_id),fixed(major(take,group.currency),group.currency));rest-=take;if(!rest)break;}
+ if(rest!==0)throw Error('Amount exceeds consolidated available balance.');
+ if(items.size>30)throw Error('Select no more than 30 transfers.');
+ return items;
+}
 function displayDate(tx){const d=receivedISO(tx);return d?d.slice(8,10)+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(d.slice(5,7))-1]+'-'+d.slice(0,4):'Date unavailable'}
 function closeWallet(){if(walletDialog){walletDialog.remove();walletDialog=null}}
 function invalidateWallet(reason){
@@ -187,7 +207,7 @@ if(typeof previousWalletCalculate==='function')window.calculate=function(){const
 function renderAvailablePayments(){
  const box=$('bbRegisteredPayments');if(!box||walletApplying)return;
  if(appliedWallet&&appliedWallet.context!==currentContext())invalidateWallet('wallet-context-changed');
- const count=sortedRows().length;
+ const count=walletEntries(sortedRows()).length;
  const multi=!!appliedWallet&&appliedWallet.items.length>1;
  const actual=$('bbActualBankAmount'),cur=$('bbActualBankCurrency');
  if(actual)actual.readOnly=!!appliedWallet;
@@ -208,7 +228,7 @@ function renderAvailablePayments(){
 }
 function openWallet(box,signature){
  if(walletDialog)return;
- const ctx=currentContext(),rows=sortedRows(),draft=new Map();
+ const ctx=currentContext(),rows=sortedRows(),draft=new Map(),entries=walletEntries(rows),expanded=new Set();
  if(!rows.length)return;
  if(appliedWallet?.context===ctx)for(const x of appliedWallet.items)if(rows.some(r=>clean(r.transaction_id)===x.id))draft.set(x.id,x.amount);
  const overlay=document.createElement('div');walletDialog=overlay;
@@ -239,11 +259,48 @@ function openWallet(box,signature){
   return items;
  }
  function update(){const dirty=JSON.stringify([...draft].sort())!==initial;overlay.dataset.dirty=String(dirty);overlay.querySelector('[data-actions]').style.display=dirty?'flex':'none';try{check();err.textContent='';overlay.querySelector('[data-apply]').disabled=!dirty}catch(e){err.textContent=dirty?e.message:'';overlay.querySelector('[data-apply]').disabled=true}}
- function redraw(){
-  list.innerHTML=rows.map((tx,i)=>{
+ function receiptMarkup(tx,i){
    const id=clean(tx.transaction_id),c=clean(tx.currency).toUpperCase(),checked=draft.has(id);
    return '<div style="display:grid;grid-template-columns:22px minmax(0,1fr) '+(checked?'104px':'0px')+';align-items:center;gap:6px;border-bottom:1px solid #e3ebf2;padding:5px 0"><input aria-label="Select receipt '+htmlEscape(displayDate(tx))+'" data-choice="'+i+'" type="checkbox" style="width:19px;height:19px;margin:0" '+(checked?'checked':'')+'><div style="min-width:0"><div style="font-size:14px;font-weight:900">'+htmlEscape(displayDate(tx))+'</div><div style="font-size:13px;font-weight:700">'+htmlEscape(bankMoney(tx.remaining_amount,c))+' · '+htmlEscape(tx.bank_name||'Bank')+'</div><div style="font-size:10px;color:#718398;overflow-wrap:anywhere">ID: '+htmlEscape(id)+'</div></div>'+(checked?'<input aria-label="Amount to use" data-amount="'+i+'" inputmode="decimal" type="text" style="box-sizing:border-box;width:104px;padding:7px;border:1px solid #c6d4e6;border-radius:6px" value="'+htmlEscape(draft.get(id))+'">':'')+'</div>';
+ }
+ function groupUnits(g){return g.rows.reduce((n,tx)=>n+bankUnits(tx.remaining_amount,g.currency),0);}
+ function chosenUnits(g){return g.rows.reduce((n,tx)=>{const id=clean(tx.transaction_id);return n+(draft.has(id)?bankUnits(draft.get(id),g.currency):0);},0);}
+ function chooseGroup(g,units){
+  const selection=allocateConsolidation(g,units),ids=new Set(g.rows.map(tx=>clean(tx.transaction_id)));
+  const other=[...draft].filter(([id])=>!ids.has(id));
+  if(selection.size&&other.some(([id])=>clean(rows.find(r=>clean(r.transaction_id)===id)?.currency).toUpperCase()!==cur))throw Error('Clear the other currency selection first.');
+  if(selection.size+other.length>30)throw Error('Select no more than 30 transfers.');
+  for(const id of ids)draft.delete(id);
+  for(const [id,n] of selection)draft.set(id,n);
+ }
+ function redraw(){
+  list.innerHTML=entries.map((entry,i)=>{
+   if(entry.tx)return receiptMarkup(entry.tx,rows.indexOf(entry.tx));
+   const g=entry,c=g.currency,cap=groupUnits(g),chosen=chosenUnits(g),open=expanded.has(g.key);
+   const selectable=multiMethod()&&c===cur&&g.invoiceCurrency===cur;
+   const date=displayDate(g.rows[0]),last=displayDate(g.rows.at(-1));
+   const groupLabel='Consolidated '+g.id;
+   return '<div data-consolidation-row style="padding:7px 0;border-bottom:1px solid #d7e3ef;background:#f0f6fc"><div style="display:grid;grid-template-columns:22px minmax(0,1fr) '+(chosen&&selectable?'104px':'0px')+';align-items:center;gap:6px">'+
+    (selectable?'<input aria-label="Select consolidated '+htmlEscape(g.id)+'" data-group-choice="'+i+'" type="checkbox" style="width:19px;height:19px;margin:0" '+(chosen?'checked':'')+'>':'<span></span>')+
+    '<div style="min-width:0"><div style="font-size:14px;font-weight:900">'+htmlEscape(bankMoney(major(cap,c),c))+'</div><div style="font-size:12px;font-weight:700">'+htmlEscape(groupLabel)+'</div><div style="font-size:10px;color:#61768c">'+htmlEscape(date+(last!==date?' – '+last:''))+' · '+g.rows.length+' eligible receipt(s)</div><button type="button" data-group-toggle="'+i+'" aria-expanded="'+open+'" style="border:0;background:none;color:#174979;text-decoration:underline;font-size:11px;padding:3px 0;cursor:pointer">'+(open?'Hide sources':'View sources ('+g.rows.length+')')+'</button>'+(!selectable?'<div style="font-size:10px;color:#8a4a00">Select an individual source for this payment method or currency.</div>':'')+'</div>'+
+    (chosen&&selectable?'<input aria-label="Consolidated amount to use" data-group-amount="'+i+'" inputmode="decimal" type="text" style="box-sizing:border-box;width:104px;padding:7px;border:1px solid #c6d4e6;border-radius:6px" value="'+htmlEscape(fixed(major(chosen,c),c))+'">':'')+'</div>'+
+    (open?'<div style="padding-left:12px;font-size:10px;color:#61768c">Original receipts included above — not additional balance.'+g.rows.map(tx=>receiptMarkup(tx,rows.indexOf(tx))).join('')+'</div>':'')+'</div>';
   }).join('');
+  list.querySelectorAll('[data-group-toggle]').forEach(el=>el.onclick=()=>{const g=entries[Number(el.dataset.groupToggle)];if(expanded.has(g.key))expanded.delete(g.key);else expanded.add(g.key);redraw();});
+  list.querySelectorAll('[data-group-choice]').forEach(el=>el.onchange=()=>{
+   const g=entries[Number(el.dataset.groupChoice)];
+   try{
+    if(!el.checked){chooseGroup(g,0);redraw();return;}
+    const ids=new Set(g.rows.map(tx=>clean(tx.transaction_id)));
+    const other=[...draft].filter(([id])=>!ids.has(id)).reduce((n,[id,v])=>n+bankUnits(v,cur),0);
+    const need=Math.max(0,Math.round(invoiceTotal()*scale)-other);
+    if(!need)throw Error('Invoice is already covered. Clear another selection first.');
+    chooseGroup(g,Math.min(groupUnits(g),need));redraw();
+   }catch(e){el.checked=!el.checked;err.textContent=e.message;overlay.querySelector('[data-apply]').disabled=true;}
+  });
+  list.querySelectorAll('[data-group-amount]').forEach(el=>el.onchange=()=>{
+   const g=entries[Number(el.dataset.groupAmount)];try{chooseGroup(g,bankUnits(el.value,g.currency));redraw();}catch(e){err.textContent=e.message;overlay.querySelector('[data-apply]').disabled=true;}
+  });
   list.querySelectorAll('[data-choice]').forEach(el=>el.onchange=()=>{
    const tx=rows[Number(el.dataset.choice)],id=clean(tx.transaction_id),c=clean(tx.currency).toUpperCase();
    if(!el.checked){draft.delete(id);redraw();return}

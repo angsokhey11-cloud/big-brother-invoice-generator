@@ -17,7 +17,7 @@ function renderRows(rows,syncedAt){
  const khr=rows.filter(x=>x.currency==='KHR').reduce((s,x)=>s+Number(x.remaining_amount),0);
  const stamp=syncedAt?' · Synced '+new Date(syncedAt).toLocaleString():'';
  show(rows.length?'$'+fmt(usd,2)+' | '+fmt(khr,0)+'៛':'No available balance',
-  rows.length?rows.length+' cached transaction(s)'+stamp:'No unused registered bank transfers'+stamp,rows.length>0);
+  rows.length?new Set(rows.map(x=>x.consolidation_id?'group:'+x.consolidation_id:'receipt:'+x.transaction_id)).size+' balance(s) · '+rows.length+' source receipt(s)'+stamp:'No unused registered bank transfers'+stamp,rows.length>0);
 }
 const el=id=>document.getElementById(id);
 const fmt=(n,d)=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});

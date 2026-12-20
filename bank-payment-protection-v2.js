@@ -150,7 +150,7 @@ function walletEntries(rows){
  for(const tx of rows){
   const id=clean(tx.consolidation_id),c=clean(tx.currency).toUpperCase(),inv=clean(tx.invoice_currency||c).toUpperCase();
   if(!id){out.push({tx});continue;}
-  const key=JSON.stringify([id,c,inv,Number(tx.approved_exchange_rate||1)]);
+  const key=JSON.stringify([id,c,inv,c===inv?1:Number(tx.approved_exchange_rate||1)]);
   if(!groups.has(key)){const group={key,id,currency:c,invoiceCurrency:inv,rows:[]};groups.set(key,group);out.push(group);}
   groups.get(key).rows.push(tx);
  }
@@ -264,7 +264,7 @@ function openWallet(box,signature){
    return '<div style="display:grid;grid-template-columns:22px minmax(0,1fr) '+(checked?'104px':'0px')+';align-items:center;gap:6px;border-bottom:1px solid #e3ebf2;padding:5px 0"><input aria-label="Select receipt '+htmlEscape(displayDate(tx))+'" data-choice="'+i+'" type="checkbox" style="width:19px;height:19px;margin:0" '+(checked?'checked':'')+'><div style="min-width:0"><div style="font-size:14px;font-weight:900">'+htmlEscape(displayDate(tx))+'</div><div style="font-size:13px;font-weight:700">'+htmlEscape(bankMoney(tx.remaining_amount,c))+' · '+htmlEscape(tx.bank_name||'Bank')+'</div><div style="font-size:10px;color:#718398;overflow-wrap:anywhere">ID: '+htmlEscape(id)+'</div></div>'+(checked?'<input aria-label="Amount to use" data-amount="'+i+'" inputmode="decimal" type="text" style="box-sizing:border-box;width:104px;padding:7px;border:1px solid #c6d4e6;border-radius:6px" value="'+htmlEscape(draft.get(id))+'">':'')+'</div>';
  }
  function groupUnits(g){return g.rows.reduce((n,tx)=>n+bankUnits(tx.remaining_amount,g.currency),0);}
- function chosenUnits(g){return g.rows.reduce((n,tx)=>{const id=clean(tx.transaction_id);return n+(draft.has(id)?bankUnits(draft.get(id),g.currency):0);},0);}
+ function chosenUnits(g){return g.rows.reduce((n,tx)=>{const id=clean(tx.transaction_id);if(!draft.has(id))return n;try{return n+bankUnits(draft.get(id),g.currency);}catch(_){return n;}},0);}
  function chooseGroup(g,units){
   const selection=allocateConsolidation(g,units),ids=new Set(g.rows.map(tx=>clean(tx.transaction_id)));
   const other=[...draft].filter(([id])=>!ids.has(id));

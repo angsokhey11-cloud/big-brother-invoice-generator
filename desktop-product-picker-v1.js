@@ -13,22 +13,9 @@
   const PAGE_SIZE=Number.MAX_SAFE_INTEGER; // All matching rows in one scrollable list.
   const EPS=0.000001;
 
-  const PRODUCT_ORDER=[
-    'KIR3-2L','KIRB-2L','KIR0-830','KIR3-830',
-    'KIRP-Y135','KIRS-Y135','KIRV-Y135',
-    'FF-2L','AF-2L','VP-2L','OM-2L',
-    'GF-190','GF-1L','GFJ-1L',
-    'CH-O220','CHM-220','CHP-220','CHS-220','CHT-220'
-  ];
-  const GROUP_ORDER=[
-    'KIR-2L-GRP','KIR-830-GRP','KIR-135-GRP',
-    'FF-2L','AF-2L','VP-2L','OM-2L',
-    'GF-190','GF-1L','GFJ-1L',
-    'CMP-220ML-GRP'
-  ];
-
-  const PRODUCT_RANK=new Map(PRODUCT_ORDER.map((code,index)=>[code,index]));
-  const GROUP_RANK=new Map(GROUP_ORDER.map((code,index)=>[code,index]));
+  const PRODUCT_RANK={has:code=>Boolean(window.BBProductOrder?.map.has(code)),get:code=>window.BBProductOrder?.map.get(code)??9999};
+  const GROUP_RANK=PRODUCT_RANK;
+  const bbOrderLoading=import('../big-brother-products-editor/company-product-order.js?v=20261221-order1').then(()=>window.BBProductOrder.ready()).catch(()=>null);
 
   const clean=value=>String(value==null?'':value).trim();
   const num=value=>{
@@ -637,6 +624,8 @@
       return;
     }
 
+    await bbOrderLoading;
+    await window.BBProductOrder?.ready();
     open=true;
     page=0;
     searchQuery='';

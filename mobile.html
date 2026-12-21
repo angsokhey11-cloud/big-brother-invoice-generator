@@ -250,6 +250,7 @@
         +'<link rel="stylesheet" href="mobile-invoice.css?v=20260925-currency2">\n'
         +'<link rel="stylesheet" href="mobile-invoice-preview.css?v=20260914-1">\n'
         +'<link rel="stylesheet" href="telegram-invoice-share-v1.css?v=20260920-digitalinvoice1">\n'
+        +'<scr'+'ipt src="../big-brother-products-editor/company-product-order.js?v=20261221-order1"></scr'+'ipt>'
         +html.slice(headClose);
 
       /*
@@ -301,6 +302,7 @@
         +'\n'
         +html.slice(bodyCloseIndex);
 
+      html=html.replace('</body>','<scr'+'ipt>(function(){const base=getInvoiceSearchPool;getInvoiceSearchPool=function(){const rows=base.apply(this,arguments);return rows.slice().sort((a,b)=>window.BBProductOrder?.compare(a,b)||0)};document.getElementById("productSearch")?.addEventListener("focus",()=>window.BBProductOrder?.ready().then(()=>{if(document.getElementById("productSearch")?.value)document.getElementById("productSearch").dispatchEvent(new Event("input"))}));window.BBProductOrder?.ready().then(()=>{if(document.getElementById("productSearch")?.value)document.getElementById("productSearch").dispatchEvent(new Event("input"))});})();</scr'+'ipt></body>');
       document.open();
       document.write(html);
       document.close();

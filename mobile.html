@@ -287,6 +287,7 @@
         +'<scr'+'ipt src="invoice-currency-safety-v1.js?v=20261004-currency-safety1"></scr'+'ipt>\n'
         +'<scr'+'ipt src="batch-selling-date-window-v1.js?v=20261221-row-order-date3"></scr'+'ipt>\n'
         +'<scr'+'ipt src="invoice-browser-bubble-v1.js?v=20261122-2"></scr'+'ipt>\n'
+        +'<scr'+'ipt>(function(){const base=getInvoiceSearchPool;getInvoiceSearchPool=function(){const rows=base.apply(this,arguments);return rows.slice().sort((a,b)=>window.BBProductOrder?.compare(a,b)||0)};document.getElementById("productSearch")?.addEventListener("focus",()=>window.BBProductOrder?.ready().then(()=>{if(document.getElementById("productSearch")?.value)document.getElementById("productSearch").dispatchEvent(new Event("input"))}));window.BBProductOrder?.ready().then(()=>{if(document.getElementById("productSearch")?.value)document.getElementById("productSearch").dispatchEvent(new Event("input"))});})();</scr'+'ipt>'+'\n'
         ;
 
       const bodyCloseIndex=
@@ -302,7 +303,6 @@
         +'\n'
         +html.slice(bodyCloseIndex);
 
-      html=html.replace('</body>','<scr'+'ipt>(function(){const base=getInvoiceSearchPool;getInvoiceSearchPool=function(){const rows=base.apply(this,arguments);return rows.slice().sort((a,b)=>window.BBProductOrder?.compare(a,b)||0)};document.getElementById("productSearch")?.addEventListener("focus",()=>window.BBProductOrder?.ready().then(()=>{if(document.getElementById("productSearch")?.value)document.getElementById("productSearch").dispatchEvent(new Event("input"))}));window.BBProductOrder?.ready().then(()=>{if(document.getElementById("productSearch")?.value)document.getElementById("productSearch").dispatchEvent(new Event("input"))});})();</scr'+'ipt></body>');
       document.open();
       document.write(html);
       document.close();

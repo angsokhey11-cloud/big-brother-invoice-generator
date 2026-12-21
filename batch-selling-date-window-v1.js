@@ -53,6 +53,9 @@ function restoreAfterCompletedInvoice(){
    if(input.value!==date)input.value=date;
    if(typeof window.updateInvoiceDate==='function')window.updateInvoiceDate(false);
   }
+  // Direct Sale reset changes the native date value without firing change.
+  // Keep the visible DD-Mon-YYYY control and credit term synchronized.
+  if(input&&!after&&typeof window.updateInvoiceDate==='function')window.updateInvoiceDate(false);
   onBatchChange();
   return result;
  };
@@ -127,7 +130,21 @@ function install(){
  }else hint=$('bbInvoiceBatchSellingDateHint');
  batch.addEventListener('change',onBatchChange);
  date.addEventListener('change',()=>{rememberValidDate();onBatchChange()});
- date.addEventListener('input',()=>{rememberValidDate();onBatchChange()});
+ date.addEventListener('input',()=>{
+  if(!currentRange()&&typeof window.updateInvoiceDate==='function')window.updateInvoiceDate(false);
+  rememberValidDate();onBatchChange();
+ });
+ // Also synchronize after a manual Clear or switching back to Direct Sale.
+ const originalToday=window.setTodayDate;
+ if(typeof originalToday==='function'&&!originalToday.__bbDateDisplaySync){
+  const wrapped=function(...args){
+   const result=originalToday.apply(this,args);
+   const display=$('invoiceDateDisplay');
+   if(display&&date.value)display.value=pretty(date.value);
+   return result;
+  };
+  wrapped.__bbDateDisplaySync=true;window.setTodayDate=wrapped;
+ }
  const oldChange=window.handleSimpleBatchChange;
  if(typeof oldChange==='function'&&!oldChange.__bbBatchDates){
   const patched=function(...args){const out=oldChange.apply(this,args);onBatchChange();return out};
@@ -153,4 +170,115 @@ function install(){
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});
 else install();
+})();
+
+/* Invoice selected-line ordering. Reuse the Prefill grip, but move the actual
+   line nodes (not copies) so repeated products, notes, units and input state survive. */
+(function(){
+'use strict';
+function install(){
+ const list=document.getElementById('productList');
+ if(!list||list.dataset.bbInvoiceRowOrder)return;
+ list.dataset.bbInvoiceRowOrder='1';
+ const css=document.createElement('style');
+ css.textContent=`
+ #productList .bb-invoice-order-grip{flex:0 0 auto;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;width:26px;min-width:26px;min-height:42px;margin:0;padding:3px 1px;border:1px solid #c7d5e3;border-radius:6px;background:#f3f7fb;color:#536b85;font:600 11px/1.1 system-ui,sans-serif;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:none}
+ #productList .bb-invoice-order-grip:hover,#productList .bb-invoice-order-grip:focus-visible{background:#e2edfc;color:#184f97;outline:2px solid #74a3e5;outline-offset:1px}
+ #productList .bb-invoice-order-grip .bb-invoice-grip-icon{font-size:17px;font-weight:400;line-height:1}
+ #productList .bb-invoice-row-number{font-variant-numeric:tabular-nums}
+ #productList .product.bb-invoice-row-moving{background:#eaf2ff!important;outline:2px solid #7da9e8;outline-offset:-2px}
+ #productList .product.bb-invoice-row-moving .bb-invoice-order-grip{cursor:grabbing;background:#dbeafe}
+ @media(max-width:600px){#productList .bb-invoice-order-grip{width:24px;min-width:24px;min-height:44px}#productList .product-name-wrap .product-name{white-space:normal;overflow-wrap:anywhere}}
+ @media print{#productList .bb-invoice-order-grip{display:none!important}}
+ `;
+ document.head.append(css);
+ const rows=()=>Array.from(list.children).filter(el=>el.classList.contains('product'));
+ function refresh(){
+  rows().forEach((row,i)=>{
+   const cell=row.querySelector('.product-name-cell');
+   if(!cell)return;
+   let grip=cell.querySelector('.bb-invoice-order-grip');
+   if(!grip){
+    grip=document.createElement('button');grip.type='button';grip.className='bb-invoice-order-grip no-print';
+    grip.innerHTML='<span class="bb-invoice-grip-icon" aria-hidden="true">⠿</span><span class="bb-invoice-row-number" aria-hidden="true"></span>';
+    grip.title='Drag to reorder (or use Up/Down arrows)';
+    cell.prepend(grip);
+   }
+   const label='Move row '+(i+1)+': '+(row.dataset.product||'Product');
+   grip.setAttribute('aria-label',label);
+   grip.querySelector('.bb-invoice-row-number').textContent=String(i+1);
+  });
+ }
+ function sync(){
+  refresh();
+  // The final invoice and payload already use list DOM order; keep its metadata
+  // array aligned too, using unique line IDs rather than product codes.
+  if(typeof selectedProducts!=='undefined'&&Array.isArray(selectedProducts)){
+   const byId=new Map(selectedProducts.map(item=>[String(item.id),item]));
+   const ordered=rows().map(row=>byId.get(row.dataset.lineId)).filter(Boolean);
+   if(ordered.length===selectedProducts.length&&new Set(ordered).size===ordered.length){
+    selectedProducts.splice(0,selectedProducts.length,...ordered);
+   }
+  }
+ }
+ let drag=null,frame=0;
+ function scrollTick(){
+  if(!drag)return;
+  const edge=72;
+  const delta=drag.y<edge?-12:drag.y>window.innerHeight-edge?12:0;
+  if(delta)window.scrollBy(0,delta);
+  place();
+  frame=requestAnimationFrame(scrollTick);
+ }
+ function place(){
+  if(!drag||!drag.row.isConnected)return;
+  const others=rows().filter(row=>row!==drag.row);
+  const before=others.find(row=>drag.y<row.getBoundingClientRect().top+row.getBoundingClientRect().height/2)||null;
+  if(drag.row.nextElementSibling!==before){
+   list.insertBefore(drag.row,before);
+   refresh();
+  }
+ }
+ function finish(cancel=false){
+  if(!drag)return;
+  const d=drag;drag=null;cancelAnimationFrame(frame);
+  d.row.classList.remove('bb-invoice-row-moving');
+  try{if(list.hasPointerCapture(d.id))list.releasePointerCapture(d.id)}catch(_){}
+  if(cancel&&d.row.parentElement===list){
+   const before=d.originalNext?.parentElement===list?d.originalNext:null;
+   list.insertBefore(d.row,before);
+  }
+  sync();
+ }
+ list.addEventListener('pointerdown',event=>{
+  const grip=event.target.closest('.bb-invoice-order-grip');
+  if(!grip||drag||!event.isPrimary||(event.pointerType==='mouse'&&event.button!==0))return;
+  event.preventDefault();
+  if(list.contains(document.activeElement)&&document.activeElement.matches('input,textarea'))document.activeElement.blur();
+  const row=grip.closest('.product');if(!row||row.parentElement!==list)return;
+  drag={id:event.pointerId,row,y:event.clientY,originalNext:row.nextElementSibling};
+  row.classList.add('bb-invoice-row-moving');
+  // Capture on the stable list, not the moving button: DOM relocation may
+  // release capture from a moving node in the Android WebView.
+  try{list.setPointerCapture(event.pointerId)}catch(_){}
+  frame=requestAnimationFrame(scrollTick);
+ });
+ list.addEventListener('pointermove',event=>{if(drag&&event.pointerId===drag.id){drag.y=event.clientY;place()}});
+ list.addEventListener('pointerup',event=>{if(drag&&event.pointerId===drag.id)finish()});
+ list.addEventListener('pointercancel',event=>{if(drag&&event.pointerId===drag.id)finish(true)});
+ list.addEventListener('lostpointercapture',event=>{if(drag&&event.pointerId===drag.id)finish(true)});
+ list.addEventListener('keydown',event=>{
+  const grip=event.target.closest('.bb-invoice-order-grip');
+  if(!grip||!['ArrowUp','ArrowDown'].includes(event.key)||drag)return;
+  event.preventDefault();event.stopPropagation();
+  const row=grip.closest('.product'),all=rows(),i=all.indexOf(row);
+  const next=i+(event.key==='ArrowUp'?-1:1);
+  if(i<0||next<0||next>=all.length)return;
+  list.insertBefore(row,next<i?all[next]:all[next].nextElementSibling);
+  sync();grip.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});
+ });
+ new MutationObserver(()=>{if(drag&&!drag.row.isConnected)finish(true);refresh()}).observe(list,{childList:true});
+ refresh();
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();

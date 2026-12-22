@@ -9,7 +9,7 @@
 (function(){
   'use strict';
 
-  const BUILD='20261216-product-list2';
+  const BUILD='20261222-compact-picker1';
   const PAGE_SIZE=Number.MAX_SAFE_INTEGER; // All matching rows in one scrollable list.
   const EPS=0.000001;
 
@@ -27,6 +27,10 @@
   let page=0; // Sliding window start index, not page number.
   let activeIndex=0;
   let useGroups=false;
+  let allowDuplicates=false;
+  let recentLineIds=[];
+  let draftSignature='';
+  let draftMembershipSignature='';
   let open=false;
   let refreshing=false;
   let lastBatchStockKey='';
@@ -49,6 +53,96 @@
     return clean(product?.itemType).toUpperCase()==='SERVICE' ||
       product?.trackStock===false ||
       clean(product?.trackStock).toLowerCase()==='false';
+  }
+
+  // Identity is based on the exact selectable product/group, not its display name.
+  function productKey(product){
+    const code=isGroup(product)?clean(product?.groupCode||codeOf(product)):codeOf(product);
+    return (isGroup(product)?'GROUP':'EXACT')+'|'+(code||nameOf(product)).toUpperCase();
+  }
+
+  function invoiceRows(){
+    return Array.from(document.querySelectorAll('#productList .product'));
+  }
+
+  function rowKey(row){
+    return productKey({
+      entryType:row.dataset.entryType,
+      groupCode:row.dataset.productGroupCode,
+      code:row.dataset.productCode,
+      name:row.dataset.product
+    });
+  }
+
+  function rowQty(row){return Math.max(0,num(row.querySelector('.product-qty-input')?.value))}
+  function rowFactor(row){return Math.max(1,num(row.dataset.bbSellingFactor)||1)}
+  function draftUsage(rows=invoiceRows()){
+    const used=new Map();
+    rows.forEach(row=>{
+      const key=rowKey(row);
+      used.set(key,(used.get(key)||0)+rowQty(row)*rowFactor(row));
+    });
+    return used;
+  }
+
+  function withoutAdded(rows){
+    if(allowDuplicates)return rows;
+    const added=new Set(invoiceRows().map(rowKey));
+    return rows.filter(product=>!added.has(productKey(product)));
+  }
+
+  function currentDraftMembership(rows){
+    return JSON.stringify(rows.map(row=>[clean(row.dataset.lineId),rowKey(row)]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+  }
+
+  function currentDraftSignature(rows){
+    return JSON.stringify(rows.map(row=>[clean(row.dataset.lineId),rowKey(row),rowQty(row),rowFactor(row)]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+  }
+
+  // Remember insertion order independently of drag-to-reorder display order.
+  function latestRow(rows){
+    const byId=new Map(rows.map(row=>[clean(row.dataset.lineId),row]).filter(([id])=>id));
+    recentLineIds=recentLineIds.filter(id=>byId.has(id));
+    const known=new Set(recentLineIds);
+    byId.forEach((_row,id)=>{if(!known.has(id)){recentLineIds.push(id);known.add(id)}});
+    return byId.get(recentLineIds[recentLineIds.length-1])||null;
+  }
+
+  function renderLastAdded(rows=invoiceRows()){
+    const name=q('#bbInvoiceDesktopLastProductName'),detail=q('#bbInvoiceDesktopLastProductDetail');
+    if(!name||!detail)return;
+    const row=latestRow(rows);
+    if(!row){
+      if(name.textContent!=='No products added')name.textContent='No products added';
+      if(detail.textContent)detail.textContent='';name.title='';detail.title='';
+      return;
+    }
+    const product=clean(row.dataset.product)||clean(row.querySelector('.product-name')?.textContent)||row.dataset.productCode;
+    const qty=num(row.querySelector('.product-qty-input')?.value);
+    const price=num(row.querySelector('.product-price-input')?.value);
+    const currency=typeof getCurrency==='function'?getCurrency():'USD';
+    const unitPrice=(currency==='KHR'?'៛':'$')+price.toLocaleString(undefined,{minimumFractionDigits:currency==='KHR'?0:2,maximumFractionDigits:currency==='KHR'?0:4});
+    const total=typeof formatMoney==='function'?formatMoney(qty*price,currency):(currency==='KHR'?'៛':'$')+(qty*price).toLocaleString(undefined,{minimumFractionDigits:currency==='KHR'?0:2,maximumFractionDigits:currency==='KHR'?0:2});
+    const unit=clean(row.dataset.bbSellingUnitName||row.dataset.unit);
+    const summary=qty.toLocaleString(undefined,{maximumFractionDigits:6})+(unit?' '+unit:'')+' × '+unitPrice+' = '+total;
+    if(name.textContent!==product)name.textContent=product;
+    name.title=product+' · '+summary;
+    if(detail.textContent!==summary)detail.textContent=summary;
+    detail.title=summary;
+  }
+
+  function onDraftChanged(){
+    const rows=invoiceRows();
+    const membership=currentDraftMembership(rows),signature=currentDraftSignature(rows);
+    if(membership!==draftMembershipSignature||(open&&allowDuplicates&&signature!==draftSignature))render();
+    else{draftSignature=signature;renderLastAdded(rows);}
+  }
+
+  function resetDraftPicker(){
+    allowDuplicates=false;
+    recentLineIds=[];
+    draftSignature='';
+    draftMembershipSignature='';
   }
 
   function remainingOf(product){
@@ -172,11 +266,6 @@
     return map;
   }
 
-  function directSaleStock(product){
-    const row=directSaleBalanceMap().get(codeOf(product));
-    return num(row?.totalAvailable);
-  }
-
   function searchMatches(product){
     const wanted=clean(searchQuery).toLowerCase();
     if(!wanted)return true;
@@ -229,12 +318,12 @@
         .slice()
         .sort(productCompare);
 
-      return applySearch(rows,productCompare);
+      return applySearch(withoutAdded(rows),productCompare);
     }
 
     if(useGroups){
       return applySearch(
-        groupedBatchRows(batch,pool),
+        withoutAdded(groupedBatchRows(batch,pool)),
         groupCompare
       );
     }
@@ -244,7 +333,7 @@
       .slice()
       .sort(productCompare);
 
-    return applySearch(rows,productCompare);
+    return applySearch(withoutAdded(rows),productCompare);
   }
 
   function maxWindowStart(rows){
@@ -272,13 +361,26 @@
     normalizedPage(rows);
   }
 
+  function scrollActiveIntoList(button){
+    const list=q('#bbInvoiceDesktopProductButtons');
+    if(!list||!button)return;
+    const outer=list.getBoundingClientRect(),inner=button.getBoundingClientRect();
+    if(inner.top<outer.top)list.scrollTop+=inner.top-outer.top;
+    else if(inner.bottom>outer.bottom)list.scrollTop+=inner.bottom-outer.bottom;
+  }
+
+  function resetListScroll(){
+    const list=q('#bbInvoiceDesktopProductButtons');
+    if(list)list.scrollTop=0;
+  }
+
   function focusActiveProduct(){
     const rows=visibleRows();
     if(!rows.length)return;
     ensureActiveVisible(rows);
     const button=q('#bbInvoiceDesktopProductButtons .bb-invoice-product-name-button[data-row-index="'+activeIndex+'"]');
     if(button){
-      button.scrollIntoView({block:'nearest'});
+      scrollActiveIntoList(button);
       try{button.focus({preventScroll:true})}catch(_){button.focus()}
     }
   }
@@ -298,7 +400,7 @@
     ensureActiveVisible(rows);
     render();
     const active=q('#bbInvoiceDesktopProductButtons [data-row-index="'+activeIndex+'"]');
-    active?.scrollIntoView({block:'nearest'});
+    scrollActiveIntoList(active);
     if(document.activeElement!==q('#bbInvoiceDesktopProductSearch'))requestAnimationFrame(focusActiveProduct);
   }
 
@@ -315,6 +417,8 @@
     const label=q('#bbInvoiceDesktopGroupLabel');
     const batch=selectedBatch();
 
+    const duplicates=q('#bbInvoiceDesktopAllowDuplicates');
+    if(duplicates)duplicates.checked=allowDuplicates;
     if(!toggle)return;
 
     toggle.checked=batch?useGroups:false;
@@ -381,6 +485,7 @@
       if(typeof calculate==='function'){
         calculate();
       }
+      onDraftChanged();
 
       setTimeout(()=>{
         const row=
@@ -422,6 +527,14 @@
       search.value=searchQuery;
     }
 
+    const draftRows=invoiceRows();
+    draftSignature=currentDraftSignature(draftRows);
+    draftMembershipSignature=currentDraftMembership(draftRows);
+    renderLastAdded(draftRows);
+    const used=draftUsage(draftRows);
+    const previousScroll=buttons.scrollTop;
+    const balances=directSaleBalanceMap();
+
     const hadProductFocus=
       document.activeElement?.classList?.contains('bb-invoice-product-name-button')===true;
     const rows=visibleRows();
@@ -449,9 +562,11 @@
     if(!rows.length){
       const empty=document.createElement('div');
       empty.className='bb-invoice-product-empty';
-      empty.textContent=selectedBatch()
-        ? 'No remaining products in this Batch.'
-        : 'No matching available products.';
+      empty.textContent=!allowDuplicates&&draftRows.length
+        ? 'No matching unadded products.'
+        : selectedBatch()
+          ? 'No remaining products in this Batch.'
+          : 'No matching available products.';
       buttons.appendChild(empty);
       return;
     }
@@ -471,6 +586,7 @@
       const nameSpan=document.createElement('span');
       nameSpan.className='bb-invoice-product-button-name';
       nameSpan.textContent=nameOf(product);
+      nameSpan.title=nameOf(product);
       button.appendChild(nameSpan);
 
       const qtySpan=document.createElement('span');
@@ -479,22 +595,16 @@
       if(isService(product)){
         qtySpan.textContent='SERVICE';
         button.title='Service · No stock deduction';
-      }else if(batch){
-        const stock=Math.max(0,remaining);
-        qtySpan.textContent=
-          'Batch: '+
-          stock.toLocaleString(undefined,{maximumFractionDigits:3});
-        button.title=
-          'Live Batch Stock: '+
-          stock.toLocaleString(undefined,{maximumFractionDigits:3});
       }else{
-        const stock=Math.max(0,directSaleStock(product));
-        qtySpan.textContent=
-          'WH: '+
-          stock.toLocaleString(undefined,{maximumFractionDigits:3});
-        button.title=
-          'Live Warehouse Stock: '+
-          stock.toLocaleString(undefined,{maximumFractionDigits:3});
+        const live=Math.max(0,batch?remaining:num(balances.get(codeOf(product))?.totalAvailable));
+        // Display only: existing stock eligibility and save checks are unchanged.
+        // Converted selling units count in base stock units.
+        const usedQty=allowDuplicates?(used.get(productKey(product))||0):0;
+        const stock=Math.max(0,live-usedQty);
+        const formatQty=value=>value.toLocaleString(undefined,{maximumFractionDigits:3});
+        qtySpan.textContent=(batch?'Batch':'WH')+(usedQty>0?' left: ':': ')+formatQty(stock);
+        button.title='Live '+(batch?'Batch':'Warehouse')+' Stock: '+formatQty(live)+
+          (usedQty>0?' · Less this draft (same product/group): '+formatQty(usedQty):'');
       }
 
       button.appendChild(qtySpan);
@@ -518,7 +628,7 @@
       });
 
       button.addEventListener('click',()=>{
-        if(refreshing||!visibleRows().some(row=>codeOf(row)===codeOf(product)))return;
+        if(refreshing||!visibleRows().some(row=>productKey(row)===productKey(product)))return;
         activeIndex=rowIndex;
         open=false;
         render();
@@ -528,6 +638,7 @@
       buttons.appendChild(button);
     });
 
+    buttons.scrollTop=previousScroll;
     if(hadProductFocus){
       requestAnimationFrame(focusActiveProduct);
     }
@@ -629,6 +740,7 @@
     open=true;
     page=0;
     searchQuery='';
+    resetListScroll();
     render();
 
     const batch=selectedBatch();
@@ -672,7 +784,7 @@
 
       .bb-invoice-product-picker-bar{
         display:grid;
-        grid-template-columns:minmax(0,1fr) auto auto;
+        grid-template-columns:minmax(0,1fr) auto auto auto;
         gap:10px;
         align-items:center;
         min-height:48px;
@@ -704,7 +816,7 @@
         text-overflow:ellipsis;
       }
 
-      #bbInvoiceDesktopGroupLabel{
+      #bbInvoiceDesktopGroupLabel,#bbInvoiceDesktopDuplicateLabel{
         display:flex;
         align-items:center;
         gap:6px;
@@ -724,7 +836,7 @@
         cursor:not-allowed;
       }
 
-      #bbInvoiceDesktopUseGroups{
+      #bbInvoiceDesktopUseGroups,#bbInvoiceDesktopAllowDuplicates{
         width:16px;
         height:16px;
         margin:0;
@@ -809,10 +921,42 @@
       .bb-invoice-product-panel-head{
         display:flex;
         align-items:center;
-        justify-content:flex-end;
+        justify-content:space-between;
         gap:6px;
         min-height:26px;
         margin-bottom:7px;
+      }
+
+      #bbInvoiceDesktopLastProduct{
+        display:flex;
+        align-items:center;
+        gap:5px;
+        flex:1;
+        min-width:0;
+        color:#31516f;
+        font-size:11px;
+        white-space:nowrap;
+      }
+
+      #bbInvoiceDesktopLastProductName{
+        overflow:hidden;
+        text-overflow:ellipsis;
+        min-width:0;
+        color:#173f77;
+        font-weight:800;
+      }
+
+      #bbInvoiceDesktopLastProductDetail{
+        flex-shrink:0;
+        font-weight:800;
+        color:#2f6b46;
+      }
+
+      .bb-invoice-product-last-label{
+        flex-shrink:0;
+        color:#718298;
+        font-weight:700;
+        font-size:10px;
       }
 
       .bb-invoice-product-page{
@@ -847,17 +991,22 @@
         grid-template-columns:minmax(0,1fr);
         gap:3px;
         align-items:stretch;
-        max-height:min(48vh,360px);
+        grid-auto-rows:38px;
+        align-content:start;
+        max-height:161px; /* 4 × 38px + 3 × 3px */
+        overflow-x:hidden;
         overflow-y:auto;
         overscroll-behavior:contain;
       }
 
       .bb-invoice-product-name-button{
         min-width:0;
+        box-sizing:border-box;
+        height:38px;
         min-height:38px;
         border:1px solid #c9d8e8;
         border-radius:9px;
-        padding:8px 12px;
+        padding:0 12px;
         background:#f7fbff;
         color:#153f70;
         font-size:11px;
@@ -882,6 +1031,7 @@
         min-width:0;
         overflow:hidden;
         text-overflow:ellipsis;
+        white-space:nowrap;
       }
 
       .bb-invoice-product-button-stock{
@@ -909,7 +1059,7 @@
 
       .bb-invoice-product-empty{
         grid-column:1 / -1;
-        min-height:54px;
+        min-height:38px;
         display:flex;
         align-items:center;
         justify-content:center;
@@ -920,6 +1070,16 @@
         font-weight:700;
       }
 
+      @media(max-width:620px){
+        .bb-invoice-product-picker-bar{
+          grid-template-columns:minmax(0,1fr) auto auto;
+          gap:5px;
+        }
+        #bbInvoiceDesktopDuplicateLabel{grid-column:1;grid-row:2}
+        #bbInvoiceDesktopLastProduct{flex-wrap:wrap;gap:3px;white-space:normal}
+        #bbInvoiceDesktopLastProductName{white-space:nowrap}
+        #bbInvoiceDesktopLastProductDetail{flex-shrink:1;white-space:nowrap}
+      }
     `;
     document.head.appendChild(style);
   }
@@ -941,6 +1101,10 @@
           '<input type="checkbox" id="bbInvoiceDesktopUseGroups">'+
           '<span>Use Product Groups</span>'+
         '</label>'+
+        '<label id="bbInvoiceDesktopDuplicateLabel">'+
+          '<input type="checkbox" id="bbInvoiceDesktopAllowDuplicates">'+
+          '<span>Allow Duplicate Products</span>'+
+        '</label>'+
         '<button type="button" id="bbInvoiceDesktopProductAdd">+ Add Product</button>'+
       '</div>'+
       '<div id="bbInvoiceDesktopProductPanel" hidden>'+
@@ -950,6 +1114,11 @@
           '</div>'+
         '</div>'+
         '<div class="bb-invoice-product-panel-head">'+
+          '<div id="bbInvoiceDesktopLastProduct" aria-live="polite">'+
+            '<span class="bb-invoice-product-last-label">Last added:</span>'+
+            '<span id="bbInvoiceDesktopLastProductName"></span>'+
+            '<span id="bbInvoiceDesktopLastProductDetail"></span>'+
+          '</div>'+
           '<button type="button" class="bb-invoice-product-page-button" id="bbInvoiceDesktopProductPrev" aria-label="Previous products">‹</button>'+
           '<span class="bb-invoice-product-page" id="bbInvoiceDesktopProductPage">0 / 0</span>'+
           '<button type="button" class="bb-invoice-product-page-button" id="bbInvoiceDesktopProductNext" aria-label="Next products">›</button>'+
@@ -981,6 +1150,7 @@
         searchQuery=search.value||'';
         page=0;
         activeIndex=0;
+        resetListScroll();
         render();
       });
 
@@ -1010,7 +1180,26 @@
         saveGroupPreference();
         page=0;
         activeIndex=0;
+        resetListScroll();
         render();
+      });
+    }
+
+    q('#bbInvoiceDesktopAllowDuplicates')?.addEventListener('change',event=>{
+      allowDuplicates=event.target.checked===true;
+      page=0;
+      activeIndex=0;
+      resetListScroll();
+      render();
+    });
+
+    const productList=q('#productList');
+    if(productList){
+      productList.addEventListener('input',onDraftChanged);
+      productList.addEventListener('change',onDraftChanged);
+      new MutationObserver(onDraftChanged).observe(productList,{
+        childList:true,subtree:true,attributes:true,
+        attributeFilter:['data-bb-selling-factor','data-unit','data-product-code','data-product-group-code','data-entry-type']
       });
     }
 
@@ -1082,6 +1271,7 @@
     if(typeof after==='function'&&!after.__bbDesktopProductPickerWrapped){
       const wrapped=function(){
         const result=after.apply(this,arguments);
+        resetDraftPicker();
         lastBatchStockKey='';
         page=0;
         open=false;
@@ -1096,6 +1286,8 @@
     if(typeof clear==='function'&&!clear.__bbDesktopProductPickerWrapped){
       const wrapped=function(){
         const result=clear.apply(this,arguments);
+        // A cancelled clear must not reset a populated draft's preference.
+        if(!invoiceRows().length)resetDraftPicker();
         lastBatchStockKey='';
         page=0;
         open=false;

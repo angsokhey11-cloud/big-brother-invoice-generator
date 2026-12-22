@@ -29,16 +29,51 @@ function safeFloor(amount,cur){
 function getTotal(){
  return number(String($('grandTotal')?.textContent||'').replace(/[^0-9.-]/g,''));
 }
+// A matching rate answers "what rate would make this entire invoice equal
+// this actual bank receipt?" It is informational only: editing the invoice
+// exchange rate can reprice KHR product lines or conflict with an approved rate.
+function matchingRate({from,to,method,total,actual}){
+ if(method!=='Bank'||!(total>0)||!(actual>0))return null;
+ if(from==='KHR'&&to==='USD')return actual/total;
+ if(from==='USD'&&to==='KHR')return total/actual;
+ return null;
+}
+function renderMatchingRate(c){
+ const row=$('bbBankMatchingRate'),value=$('bbBankMatchingRateValue'),button=$('bbBankMatchingRateCopy');
+ if(!row||!value||!button)return;
+ const match=matchingRate(c);
+ const valid=Number.isFinite(match)&&match>1;
+ if(!valid){row.hidden=true;value.value='';button.textContent='Copy rate';return;}
+ const next=String(Number(match.toFixed(6)));
+ if(value.value!==next){value.value=next;button.textContent='Copy rate';}
+ row.hidden=false;
+}
+async function copyMatchingRate(){
+ const value=$('bbBankMatchingRateValue'),button=$('bbBankMatchingRateCopy');
+ if(!value?.value||!button||$('bbBankMatchingRate')?.hidden)return;
+ const rateToCopy=value.value;
+ try{
+  if(!navigator.clipboard?.writeText)throw new Error('Clipboard unavailable');
+  await navigator.clipboard.writeText(rateToCopy);
+ }catch(_){
+  value.focus();value.select();
+  let copied=false;
+  try{copied=!!document.execCommand?.('copy');}catch(_){}
+  if(!copied){button.textContent='Rate selected';return;}
+ }
+ if(value.value===rateToCopy)button.textContent='Copied';
+}
 function ensure(){
  const actual=$('bbActualBankAmount');
  if(!actual||$('bbInvoiceBankEquivalentV1'))return;
  const panel=document.createElement('div');
  panel.id='bbInvoiceBankEquivalentV1';
  panel.style.cssText='margin-top:10px;padding:10px 12px;background:#eff7ff;border:1px solid #c9def5;border-radius:10px;color:#173d69;font-size:12px;line-height:1.5;grid-column:1/-1';
- panel.innerHTML='<div style="font-weight:800">Bank currency equivalent</div><div id="bbBankEquivalentText" aria-live="polite">Enter the bank amount to calculate.</div><div id="bbBankEquivalentAvailable" style="font-size:11px;color:#5b7088"></div><button type="button" id="bbBankEquivalentApply" style="display:none;margin-top:6px;border:0;border-radius:7px;background:#18558f;color:#fff;padding:7px 12px;font-weight:700;cursor:pointer">Apply equivalent to invoice</button>';
+ panel.innerHTML='<div style="font-weight:800">Bank currency equivalent</div><div id="bbBankEquivalentText" aria-live="polite">Enter the bank amount to calculate.</div><div id="bbBankEquivalentAvailable" style="font-size:11px;color:#5b7088"></div><button type="button" id="bbBankEquivalentApply" style="display:none;margin-top:6px;border:0;border-radius:7px;background:#18558f;color:#fff;padding:7px 12px;font-weight:700;cursor:pointer">Apply equivalent to invoice</button><div id="bbBankMatchingRate" hidden style="margin-top:8px;padding-top:8px;border-top:1px solid #c9def5"><div style="font-weight:800;color:#173d69">Matching exchange rate (full invoice)</div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px"><span>1 USD =</span><input id="bbBankMatchingRateValue" aria-label="Matching exchange rate in KHR per USD" readonly inputmode="decimal" style="width:110px;max-width:100%;min-width:0;padding:5px 7px;border:1px solid #adc4db;border-radius:6px;background:#fff;font-size:12px;font-weight:700;color:#173d69"><span>KHR</span><button type="button" id="bbBankMatchingRateCopy" style="border:1px solid #adc4db;border-radius:6px;background:#fff;color:#18558f;padding:5px 9px;font-size:12px;font-weight:700;cursor:pointer">Copy rate</button></div><div style="font-size:11px;color:#5b7088;margin-top:3px">Suggested rate only; does not change invoice prices or payment amounts.</div></div>';
  const parent=actual.parentElement;
  parent?.insertAdjacentElement('afterend',panel);
  $('bbBankEquivalentApply')?.addEventListener('click',()=>apply());
+ $('bbBankMatchingRateCopy')?.addEventListener('click',copyMatchingRate);
 }
 let selection=null;
 function activeCustomerId(){
@@ -92,6 +127,7 @@ function renderEquivalent(){
  const panel=$('bbInvoiceBankEquivalentV1');if(!panel)return;
  if(window.BBInvoiceAppliedMultiBank?.()){panel.style.display='none';return;}
  const c=context(),{from,to,r,actual,tx,available,converted,method,total,planned,debit,remaining,over,mismatch}=c;
+ renderMatchingRate(c);
  const enabled=['Cash + Bank','Bank','Partially Paid in Bank'].includes(method);
  panel.style.display=enabled?'':'none';
  const label=$('bbBankEquivalentText'),info=$('bbBankEquivalentAvailable'),button=$('bbBankEquivalentApply');

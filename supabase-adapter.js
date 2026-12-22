@@ -697,23 +697,142 @@
   /* -----------------------------
      Customers by Location + Global Search Fallback
   ----------------------------- */
-  function bbCustomerMatchesQuery(customer, query) {
-    const q = String(query || '').trim().toLowerCase();
-    if (!q) return true;
+  /* Smart customer suggestions, using only the currently authorized/loaded rows.
+     Normalized matching is deliberately NOT used for customer identity or pricing. */
+  function bbCustomerSearchText(value) {
+    return String(value ?? '').normalize('NFKC').toLowerCase()
+      .replace(/[០-៩]/g, d => String(d.charCodeAt(0) - 0x17e0))
+      .replace(/\p{Cf}/gu, '')
+      .replace(/[\p{P}\p{S}\s\p{Z}]+/gu, ' ').trim();
+  }
 
-    return [
-      customer?.name,
-      customer?.customerId,
-      customer?.phone,
-      customer?.address
-    ].some(value => String(value || '').toLowerCase().includes(q));
+  function bbCustomerSearchParts(value) {
+    const text = bbCustomerSearchText(value);
+    return {compact:text.replace(/ /g,''), words:text ? text.split(' ') : []};
+  }
+
+  // Bounded optimal-string-alignment edit distance: insertion, deletion,
+  // substitution or adjacent transposition. Unicode code points retain Khmer marks.
+  function bbCustomerEditDistance(a, b, limit) {
+    const x = Array.from(a), y = Array.from(b);
+    if (Math.abs(x.length-y.length)>limit) return limit+1;
+    let prev2 = null, prev = Array.from({length:y.length+1}, (_,j)=>j);
+    for (let i=1;i<=x.length;i++) {
+      const row = [i];
+      let min = i;
+      for (let j=1;j<=y.length;j++) {
+        row[j]=Math.min(prev[j]+1,row[j-1]+1,prev[j-1]+(x[i-1]===y[j-1]?0:1));
+        if (i>1 && j>1 && x[i-1]===y[j-2] && x[i-2]===y[j-1]) {
+          row[j]=Math.min(row[j],prev2[j-2]+1);
+        }
+        min=Math.min(min,row[j]);
+      }
+      if (min>limit) return limit+1;
+      prev2=prev;prev=row;
+    }
+    return prev[y.length];
+  }
+
+  function bbCustomerFuzzyQuality(a,b) {
+    const n=Array.from(a).length, m=Array.from(b).length;
+    // No fuzzy matching for short input or identifiers/phone numbers.
+    if(n<5 || !/\p{L}/u.test(a) || /\p{N}/u.test(a)) return 0;
+    const limit=n>=8?2:1;
+    const d=bbCustomerEditDistance(a,b,limit);
+    const similarity=1-d/Math.max(n,m);
+    return d<=limit && similarity>=0.72 ? similarity : 0;
+  }
+
+  function bbCustomerRank(customer, query) {
+    const q=query.compact;
+    if(!q)return null;
+    const name=bbCustomerSearchParts(customer?.name);
+    const code=bbCustomerSearchParts(customer?.customerId).compact;
+    const phone=bbCustomerSearchParts(customer?.phone).compact;
+    const address=bbCustomerSearchParts(customer?.address).compact;
+    if(name.compact===q)return {score:1000,kind:'name'};
+    if(name.compact.startsWith(q))return {score:950,kind:'name'};
+    if(name.words.some(w=>w.startsWith(q)))return {score:900,kind:'name'};
+    if(name.compact.includes(q))return {score:850,kind:'name'};
+    if(query.words.length>1 && query.words.every(w=>name.words.some(n=>n.startsWith(w))))
+      return {score:875,kind:'name'};
+    if(code===q || phone===q)return {score:800,kind:'detail'};
+    if(code.startsWith(q) || phone.startsWith(q))return {score:780,kind:'detail'};
+    if(code.includes(q) || phone.includes(q))return {score:760,kind:'detail'};
+
+    let quality=bbCustomerFuzzyQuality(q,name.compact);
+    if(query.words.length===1){
+      for(const word of name.words)quality=Math.max(quality,bbCustomerFuzzyQuality(q,word));
+    }else{
+      // Reordered multi-word misspellings can match when each word has a
+      // separate plausible counterpart. Exact/prefix words anchor the match.
+      const available=name.words.slice();let total=0,matched=true,anchor=false;
+      for(const word of query.words){
+        let best=0,bestIndex=-1;
+        for(let i=0;i<available.length;i++){
+          const value=available[i];
+          const score=value===word?1:value.startsWith(word)?0.99:bbCustomerFuzzyQuality(word,value);
+          if(score>best){best=score;bestIndex=i;}
+        }
+        if(bestIndex<0){matched=false;break;}
+        if(best>=0.99)anchor=true;
+        total+=best;available.splice(bestIndex,1);
+      }
+      if(matched&&anchor)quality=Math.max(quality,total/query.words.length);
+    }
+    if(quality>0)return {score:600+Math.round(quality*100),kind:'fuzzy'};
+    if(address.includes(q))return {score:400,kind:'address'};
+    return null;
+  }
+
+  function bbRankCustomerMatches(rows, query) {
+    return rows.map((customer,index)=>({customer,index,match:bbCustomerRank(customer,query)}))
+      .filter(row=>row.match)
+      .sort((a,b)=>b.match.score-a.match.score || a.index-b.index);
+  }
+
+  // Highlight literal/normalized fragments with text nodes only (no HTML input).
+  function bbHighlightCustomerName(element, value, query, kind) {
+    const original=String(value ?? '');
+    if(kind!=='name'){element.textContent=original;return;}
+    let compact='', offset=0;const map=[];
+    for(const char of original){
+      const normalized=bbCustomerSearchParts(char).compact;
+      for(let i=0;i<normalized.length;i++)map.push([offset,offset+char.length]);
+      compact+=normalized;offset+=char.length;
+    }
+    const ranges=[];
+    const add=word=>{
+      const index=compact.indexOf(word);
+      if(index>=0&&word.length&&map[index+word.length-1])
+        ranges.push([map[index][0],map[index+word.length-1][1]]);
+    };
+    if(compact.includes(query.compact))add(query.compact);
+    else for(const word of query.words)add(word);
+    if(!ranges.length){element.textContent=original;return;}
+    ranges.sort((a,b)=>a[0]-b[0]);
+    const merged=[];
+    for(const range of ranges){
+      const last=merged[merged.length-1];
+      if(last&&range[0]<=last[1])last[1]=Math.max(last[1],range[1]);
+      else merged.push(range);
+    }
+    let cursor=0;
+    for(const [start,end] of merged){
+      element.appendChild(document.createTextNode(original.slice(cursor,start)));
+      const mark=document.createElement('mark');
+      mark.style.cssText='background:#fff0b6;color:inherit;padding:0;border-radius:2px';
+      mark.textContent=original.slice(start,end);element.appendChild(mark);cursor=end;
+    }
+    element.appendChild(document.createTextNode(original.slice(cursor)));
   }
 
   function bbRenderCustomerMatches(query) {
     const list = document.getElementById('customerOptions');
     if (!list) return;
 
-    const q = String(query || '').trim().toLowerCase();
+    const search = bbCustomerSearchParts(query);
+    const q = search.compact;
     // Never show old/local customer suggestions when the next invoice field is blank.
     if (!q) {
       list.innerHTML = '';
@@ -723,28 +842,24 @@
       return;
     }
 
-    const localMatches = bbLocationCustomers
-      .filter(customer => bbCustomerMatchesQuery(customer, q));
-
-    const localIds = new Set(localMatches.map(customer => customer.customerId));
-
-    const globalMatches = bbGlobalCustomers
-      .filter(customer =>
-        customer.locationCode !== currentLocationCode && !localIds.has(customer.customerId) &&
-        bbCustomerMatchesQuery(customer, q)
-      );
+    const localMatches = bbRankCustomerMatches(bbLocationCustomers,search);
+    const localIds = new Set(localMatches.map(row => row.customer.customerId));
+    const globalMatches = bbRankCustomerMatches(bbGlobalCustomers.filter(customer =>
+      customer.locationCode !== currentLocationCode && !localIds.has(customer.customerId)
+    ),search);
 
     const matches = [...localMatches.slice(0,12), ...globalMatches.slice(0,12)];
 
     list.innerHTML = '';
 
-    matches.forEach(customer => {
+    matches.forEach(({customer,match}) => {
       const option = document.createElement('div');
       option.className = 'customer-option';
 
       const name = document.createElement('div');
       name.className = 'customer-option-name';
-      name.textContent = customer.name;
+      bbHighlightCustomerName(name,customer.name,search,match.kind);
+      if(match.kind==='fuzzy')option.dataset.bbSuggestedCustomer='1';
 
       const details = document.createElement('div');
       details.className = 'customer-option-details';
@@ -759,6 +874,7 @@
         locationText,
         customer.address
       ].filter(Boolean).join(' • ') || 'No customer details';
+      if(match.kind==='fuzzy')details.textContent='Suggested match • '+details.textContent;
 
       option.appendChild(name);
       option.appendChild(details);
@@ -1670,6 +1786,10 @@
     } else {
       if (bbActiveCustomerOption < 0 || bbActiveCustomerOption >= options.length) {
         bbHighlightCustomerOption(options, 0);
+        // A fuzzy suggestion needs an explicit arrow/click or second Enter.
+        if(options[0]?.dataset.bbSuggestedCustomer==='1'){
+          event.preventDefault();event.stopImmediatePropagation();return;
+        }
       }
       event.preventDefault();
       event.stopImmediatePropagation();

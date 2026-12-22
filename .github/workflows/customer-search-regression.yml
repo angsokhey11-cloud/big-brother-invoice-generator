@@ -1,0 +1,17 @@
+name: Invoice smart customer search regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase-adapter.js'
+      - 'preview/customer-search.test.cjs'
+      - '.github/workflows/customer-search-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  customer-search:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node preview/customer-search.test.cjs

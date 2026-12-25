@@ -363,31 +363,36 @@ function invalidateUsedBankTransaction(customerId,transactionId){
  bulkWrite(saved);
  document.dispatchEvent(new CustomEvent('bb:bank-cache-invalidated',{detail:{customerId}}));
 }
-document.addEventListener('bb:bank-sync-request',async()=>{
- const customerId=clean(window.bbGetSelectedCustomerForBank?.()?.customerId);
- document.dispatchEvent(new CustomEvent('bb:bank-sync-status',{detail:{customerId,loading:true}}));
+let bankRequest=0;
+async function syncInvoiceCustomer(full=false){
+ const id=clean(window.bbGetSelectedCustomerForBank?.()?.customerId),owner=bankIdentity(),request=++bankRequest;
+ const valid=()=>request===bankRequest&&owner===bankIdentity()&&id===clean(window.bbGetSelectedCustomerForBank?.()?.customerId);
+ if(!owner||(!full&&!id))return;
  try{
-  const rows=await window.BBInvoiceBankRpc('bb_invoice_bank_bulk_sync',{});
-  if(!Array.isArray(rows))throw Error('Unexpected bank sync response');
-  const syncedAt=Date.now();
-  // Replace the complete snapshot, removing balances spent on other devices.
-  bulkWrite({rows,syncedAt});
-  const current=clean(window.bbGetSelectedCustomerForBank?.()?.customerId);
-  availableCustomerId=current;
-  loadCachedPayments(current);
-  document.dispatchEvent(new CustomEvent('bb:bank-cache-updated',{detail:{customerId:current,balances:customerCachedRows(current),transactions:availablePayments,syncedAt,count:rows.length}}));
-  document.dispatchEvent(new CustomEvent('bb:bank-sync-status',{detail:{customerId:current,loading:false,success:true,count:rows.length}}));
+  const [base,selected]=await Promise.all([
+   full?window.BBInvoiceBankRpc('bb_invoice_bank_bulk_sync',{}):null,
+   id?window.BBInvoiceBankRpc('bb_invoice_selected_customer_bank_v1',{p_customer_id:id}):[]
+  ]);
+  if(!valid())return;
+  if((full&&!Array.isArray(base))||!Array.isArray(selected)||selected.some(r=>clean(r.customer_id)!==id))throw Error('Invalid bank sync response');
+  const saved=bulkRead()||{},syncedAt=Date.now();
+  const rows=(base||saved.rows||[]).filter(r=>clean(r.customer_id)!==id).concat(selected);
+  bulkWrite({rows,syncedAt:full?syncedAt:saved.syncedAt,customerTimes:id?{...(full?{}:saved.customerTimes),[id]:syncedAt}:{}});
+  availableCustomerId=id;loadCachedPayments(id);
+  document.dispatchEvent(new CustomEvent('bb:bank-cache-updated',{detail:{customerId:id,balances:selected,transactions:availablePayments,syncedAt,count:rows.length}}));
+  document.dispatchEvent(new CustomEvent('bb:bank-sync-status',{detail:{customerId:id,loading:false,success:true,count:rows.length}}));
  }catch(error){
-  document.dispatchEvent(new CustomEvent('bb:bank-sync-status',{detail:{customerId,loading:false,error:String(error?.message||error)}}));
+  if(valid())document.dispatchEvent(new CustomEvent('bb:bank-sync-status',{detail:{customerId:id,loading:false,error:String(error?.message||error)}}));
  }
-});
+}
+document.addEventListener('bb:bank-sync-request',()=>syncInvoiceCustomer(true));
 function scheduleAvailablePayments(){
  clearTimeout(availableTimer);
  const id=clean(window.bbGetSelectedCustomerForBank?.()?.customerId);
  const changed=availableCustomerId!==id;
  if(changed){
   const hadPreviousCustomer=!!availableCustomerId;
-  availableCustomerId=id;availableLoadSeq++;
+  availableCustomerId=id;availableLoadSeq++;bankRequest++;
   if(hadPreviousCustomer)resetPreviousBankPayment('customer-change');
  }
  if(id)loadCachedPayments(id);else{availablePayments=[];renderAvailablePayments();}
@@ -401,6 +406,15 @@ function scheduleAvailablePayments(){
   }));
  }
 }
+// Desktop and mobile can set the selected ID programmatically without a change event.
+let observedBankCustomer='';
+setInterval(()=>{
+ const id=clean(window.bbGetSelectedCustomerForBank?.()?.customerId);
+ if(id===observedBankCustomer)return;
+ observedBankCustomer=id;
+ scheduleAvailablePayments();
+ if(id&&navigator.onLine!==false)void syncInvoiceCustomer();
+},500);
 function inputUI(){
  const anchor=$('transactionIdRow')||$('paymentBankRow');
  if(!anchor||$('bbBankV2Fields'))return;
@@ -505,25 +519,7 @@ function installBankReuseDuplicateCheck(){
  wrapped.__bbRegisteredBalanceReuse=true;
  window.checkPaymentTransactionIdAvailable=wrapped;
 }
-async function refreshRemainingRegisteredBalances(){
- // After a partial use, refresh remaining funds from Supabase rather than
- // permanently removing the original transfer from the local dropdown.
- try{
-  const rows=await window.BBInvoiceBankRpc('bb_invoice_bank_bulk_sync',{});
-  if(!Array.isArray(rows))return;
-  const syncedAt=Date.now();
-  bulkWrite({rows,syncedAt});
-  const customerId=clean(window.bbGetSelectedCustomerForBank?.()?.customerId);
-  availableCustomerId=customerId;
-  loadCachedPayments(customerId);
-  document.dispatchEvent(new CustomEvent('bb:bank-cache-updated',{
-    detail:{customerId,balances:customerCachedRows(customerId),
-      transactions:availablePayments,syncedAt,count:rows.length}
-  }));
- }catch(error){
-  console.warn('Verified bank balance refresh after invoice:',error);
- }
-}
+async function refreshRemainingRegisteredBalances(){await syncInvoiceCustomer(true);}
 function installSave(){
  if(typeof window.postSalesInvoiceBundle!=='function'||window.postSalesInvoiceBundle.__bbBankV2)return;
  const original=window.postSalesInvoiceBundle;
@@ -606,3 +602,4 @@ install();installSave();installBankReuseDuplicateCheck();
 if(document.readyState!=='loading'){inputUI();installManualIdLock();}
 document.addEventListener('DOMContentLoaded',()=>{install();installSave();installBankReuseDuplicateCheck();inputUI();installManualIdLock()},{once:true});
 })();
+

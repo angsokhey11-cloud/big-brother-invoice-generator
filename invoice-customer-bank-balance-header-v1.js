@@ -8,7 +8,7 @@ function readCache(id){
   const sub=JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).sub;
   if(!sub)return null;
   const snapshot=JSON.parse(localStorage.getItem('bb-bank-bulk-v1:'+sub)||'null');
-  return snapshot?{balances:(snapshot.rows||[]).filter(x=>String(x.customer_id)===String(id)),syncedAt:snapshot.syncedAt}:null;
+  return snapshot?{balances:(snapshot.rows||[]).filter(x=>String(x.customer_id)===String(id)),syncedAt:snapshot.customerTimes?.[id]||snapshot.syncedAt}:null;
  }catch(_){return null;}
 }
 function renderRows(rows,syncedAt){
@@ -146,7 +146,8 @@ function tick(){
  if(!id){show('Select customer','Select a customer to view saved balance',false);return;}
  const saved=readCache(id);
  if(saved)renderRows(saved.balances,saved.syncedAt);
- else show('Not synced','Press Sync Bank to download all customer balances',false);
+ else show('Not synced','Press Sync Bank to refresh balances',false);
+
 }
 function installSyncButton(){
  if(el('bbBankBalanceManualSync'))return;

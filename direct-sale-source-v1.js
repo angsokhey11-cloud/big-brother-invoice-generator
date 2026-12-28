@@ -41,6 +41,8 @@
     null;
 
 
+  let inventoryCostVersion = 0;
+
   let balanceLoaded =
     false;
 
@@ -670,6 +672,7 @@
           }
 
 
+          inventoryCostVersion = Number(data.inventoryCostVersion) === 2 ? 2 : 1;
           balanceMap.clear();
 
 
@@ -745,6 +748,7 @@
 
           balanceLoaded =
             true;
+          window.dispatchEvent(new CustomEvent('bb-inventory-cost-version',{detail:inventoryCostVersion}));
 
 
           refreshAllRows();
@@ -1631,6 +1635,19 @@
     }
 
 
+    if (inventoryCostVersion === 2) {
+      panel.style.display = isDirectSale() ? '' : 'none';
+      panel.querySelector('.bb-ds-title').textContent = 'Warehouse Stock';
+      panel.querySelectorAll('.bb-ds-balance:not(.total), .bb-ds-controls, .bb-ds-mixed-note').forEach(x=>x.style.display='none');
+      panel.querySelector('.bb-ds-balance.total span').textContent = 'Available';
+      panel.querySelector('.bb-ds-total-available').textContent = formatQty(getBalance(rowProductCode(row)).totalAvailable);
+      syncSourceControls(row,false);
+      return;
+    }
+    panel.querySelector('.bb-ds-title').textContent = 'Warehouse Stock Source';
+    panel.querySelectorAll('.bb-ds-balance:not(.total), .bb-ds-controls, .bb-ds-mixed-note').forEach(x=>x.style.display='');
+    panel.querySelector('.bb-ds-balance.total span').textContent = 'Total';
+
     if (
       !isDirectSale()
     ) {
@@ -1943,6 +1960,19 @@
       return;
 
     }
+    if (inventoryCostVersion === 2) {
+      const input = rowQtyInput(row);
+      if (input) input.readOnly = false;
+      const available = getBalance(rowProductCode(row)).totalAvailable;
+      const valid = balanceLoaded && num(input?.value)*rowSellingFactor(row) <= available + EPS;
+      const message = panel.querySelector('.bb-ds-message');
+      if (message) {
+        message.textContent = valid ? '' : (balanceLoaded ? 'Quantity exceeds available stock.' : 'Loading live stock…');
+        message.style.color = valid ? '#2f855a' : '#b42318';
+      }
+      return;
+    }
+
 
 
     const source =
@@ -2769,7 +2799,7 @@
     ) {
 
       message.textContent =
-        'Loading Purchased / Zero-Cost warehouse stock...';
+        'Loading warehouse stock…';
 
 
       message.style.color =
@@ -2786,6 +2816,12 @@
         currentPromptProduct.code
       );
 
+
+    if (inventoryCostVersion === 2) {
+      message.textContent = 'Warehouse available: ' + formatQty(balance.totalAvailable);
+      message.style.color = balance.totalAvailable > EPS ? '#2f855a' : '#b42318';
+      return;
+    }
 
     message.textContent =
 
@@ -2877,6 +2913,12 @@
 
     }
 
+
+    if (inventoryCostVersion === 2) {
+      payload.items.forEach(item => {delete item.stockAllocations;});
+      payload.inventoryCostVersion=2;
+      return payload;
+    }
 
     payload.items.forEach(
       item => {
@@ -2985,6 +3027,20 @@
 
     }
 
+
+    if (inventoryCostVersion === 2) {
+      const total = new Map();
+      for (const row of productRows()) {
+        if (!rowTracksStock(row)) continue;
+        const code = rowProductCode(row);
+        const raw = Number(rowQtyInput(row)?.value);
+        if (!code || !Number.isFinite(raw) || raw < 0) return {ok:false,row,message:'Invalid sale quantity or product.'};
+        const needed = (total.get(code)||0) + raw*rowSellingFactor(row);
+        total.set(code,needed);
+        if (needed > getBalance(code).totalAvailable+EPS) return {ok:false,row,message:rowProductName(row)+': quantity exceeds available warehouse stock.'};
+      }
+      return {ok:true};
+    }
 
     const requested =
       new Map();
@@ -3953,7 +4009,7 @@
               +
               ' total Warehouse stock available'
               +
-              ' (Purchased '
+              (inventoryCostVersion === 2 ? '.' : ' (Purchased '
               +
               formatQty(
                 balance.purchasedAvailable
@@ -3965,7 +4021,7 @@
                 balance.zeroCostAvailable
               )
               +
-              ').';
+              ').');
 
 
             message.style.color =
@@ -4084,6 +4140,8 @@
 
     isLoaded:
       () => balanceLoaded,
+
+    costVersion: () => inventoryCostVersion,
 
     balances:
       () =>

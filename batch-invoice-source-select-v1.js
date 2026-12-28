@@ -6,6 +6,7 @@
 if(window.BBBatchSourceSelectV1)return;
 window.BBBatchSourceSelectV1=true;
 const EPS=0.000001;
+const costVersion=()=>window.BBDirectSaleSourceV1?.costVersion?.()||0;
 const clean=x=>String(x==null?'':x).trim();
 const qty=x=>{const n=Number(x);return Number.isFinite(n)?n:0};
 const rows=()=>[...document.querySelectorAll('#productList .product')];
@@ -30,7 +31,7 @@ function draw(){
  const enabled=active();
  for(const row of rows()){
   const prior=row.querySelector('.bb-batch-source-select');
-  if(!enabled||!tracked(row)){if(prior)prior.remove();continue}
+  if(costVersion()===2||!enabled||!tracked(row)){if(prior)prior.remove();continue}
   const code=clean(row.dataset.productCode),item=stockItem(code),pMax=sourceAvailable(item,'PURCHASED'),zMax=sourceAvailable(item,'ZERO_COST');
   if(pMax===null||zMax===null){if(prior)prior.remove();const warning=document.createElement('div');warning.className='bb-batch-source-select';warning.textContent='Batch stock source balances unavailable. Refresh Batch stock before saving.';warning.style.color='#b42318';row.append(warning);continue}
   const singleSource=(pMax>EPS&&zMax<=EPS)?'PURCHASED':(zMax>EPS&&pMax<=EPS)?'ZERO_COST':null;
@@ -80,6 +81,7 @@ if(typeof priorBuild==='function'){
  window.buildSalesInvoicePayload=function(){
   const payload=priorBuild.apply(this,arguments);
   if(!active()||!Array.isArray(payload?.items))return payload;
+  if(costVersion()===2){payload.items.forEach(item=>{delete item.stockAllocations;});payload.inventoryCostVersion=2;return payload;}
   for(const item of payload.items){
    if(clean(item.entryType||'EXACT').toUpperCase()!=='EXACT')continue;
    const row=rows().find(x=>clean(x.dataset.lineId)===clean(item.lineId));
@@ -95,6 +97,13 @@ const priorComplete=window.completeInvoice;
 if(typeof priorComplete==='function'){
  window.completeInvoice=function(event){
   if(!active())return priorComplete.apply(this,arguments);
+  if (!costVersion()) {
+   if(event){event.preventDefault();event.stopPropagation();}
+   const reader=window.BBDirectSaleSourceV1;
+   if(!reader?.refresh){alert('Inventory balance is unavailable. Refresh the Invoice Generator.');return;}
+   return reader.refresh().then(()=>window.completeInvoice(null)).catch(error=>alert(error?.message||'Could not verify inventory costing version'));
+  }
+  if(costVersion()===2)return priorComplete.apply(this,arguments);
   draw();
   for(const row of rows()){
    if(!tracked(row))continue;
@@ -114,6 +123,7 @@ if(typeof priorComplete==='function'){
  };
 }
 const init=()=>{
+ window.addEventListener('bb-inventory-cost-version',draw);
  const host=document.getElementById('productList');
  if(host)new MutationObserver(draw).observe(host,{childList:true});
  document.getElementById('batchNumber')?.addEventListener('change',()=>setTimeout(draw,0));

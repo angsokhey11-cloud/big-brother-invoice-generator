@@ -5,6 +5,7 @@ on:
     paths:
       - 'supabase-adapter.js'
       - 'preview/customer-search.test.cjs'
+      - 'tests/customer-location-cache.cjs'
       - '.github/workflows/customer-search-regression.yml'
   workflow_dispatch:
 permissions:
@@ -15,3 +16,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node preview/customer-search.test.cjs
+      - run: node tests/customer-location-cache.cjs

@@ -9987,6 +9987,7 @@ async function saveCustomer(event){
    }});
    if(!res?.success||!res?.customer?.customerId)throw Error('Save result not confirmed. Verify Customer Master before retrying.');
    const c=res.customer;bankLoaded=false;
+   window.bbInvalidateCustomerList?.(locationCode);
    if(text($('mainLocation')?.value)===locationCode){
       try{
         await window.loadCustomersByLocation?.(locationCode);

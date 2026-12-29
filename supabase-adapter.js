@@ -984,20 +984,15 @@
     }
 
     try {
-      const data = await bbRpc('bb_sales_customers_by_location', {
-        p_location_code: code
-      });
-
-      if (token !== locationRequestToken) return;
-
-      bbLocationCustomers = (Array.isArray(data?.customers) ? data.customers : [])
-        .map(row => bbNormalizeCustomer(row, code))
-        .filter(row => row.customerId && row.name);
+      const scope=bbPriceIdentity();
+      const rows=await bbCustomerListForLocation(code,scope);
+      if (token !== locationRequestToken || scope!==bbPriceIdentity() ||
+          !bbAuthorizedLocations.has(code)) return;
+      bbLocationCustomers=rows.slice();
 
       customers = bbLocationCustomers.slice();
 
       locationCustomersLoaded = true;
-      cacheSet(CUSTOMER_CACHE_PREFIX + encodeURIComponent(code), bbLocationCustomers);
       renderCustomerOptionsBase();
       if(document.activeElement===document.getElementById('customerName')&&document.getElementById('customerName')?.value.trim())window.showCustomerOptions();
 
@@ -1013,6 +1008,29 @@
       locationCustomersLoaded = false;
       bbShowDatabaseError(error);
     }
+  };
+
+  // Customer names and identity metadata are master data, not transactional
+  // balances. Cache once per authorized location for this authenticated page.
+  // Never reuse persisted rows across a page reload or user/project change.
+  const bbCustomerLists=new Map();
+  let bbCustomerListScope='';
+  async function bbCustomerListForLocation(code,scope){
+    if(!scope||!bbAuthorizedLocations.has(code))throw Error('Select an assigned location while signed in.');
+    if(scope!==bbCustomerListScope){bbCustomerLists.clear();bbCustomerListScope=scope;}
+    if(bbCustomerLists.has(code))return bbCustomerLists.get(code);
+    const pending=(async()=>{
+      const data=await bbRpc('bb_sales_customers_by_location',{p_location_code: code});
+      if(!Array.isArray(data?.customers))throw Error('Customer list unavailable.');
+      return data.customers.map(row=>bbNormalizeCustomer(row,code))
+        .filter(row=>row.customerId&&row.name&&row.locationCode===code);
+    })();
+    bbCustomerLists.set(code,pending);
+    try{return await pending;}
+    catch(error){if(bbCustomerLists.get(code)===pending)bbCustomerLists.delete(code);throw error;}
+  }
+  window.bbInvalidateCustomerList=function(locationCode){
+    bbCustomerLists.delete(String(locationCode||'').trim());
   };
 
   window.fillCustomerInformation = function fillCustomerInformationSupabase() {
